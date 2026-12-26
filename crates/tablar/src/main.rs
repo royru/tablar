@@ -12,7 +12,7 @@ use anyhow::{Context as _, Result};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, v_flex};
 use gpui_kit::*;
 use log::{error, info, warn};
-use tablar_core::config::{Config, db_path, default_data_dir};
+use tablar_core::config::{Config, PORT, db_path, default_data_dir};
 use tablar_core::store::{Store, backup_daily};
 use tablar_core::{Tablar, server};
 
@@ -45,23 +45,23 @@ const USAGE: &str = "usage: tablar [--data-dir <folder>] [--port <websocket port
 
   --data-dir  folder holding tablar.sqlite, config.yaml, tablar.log and backups/
               (default: ~/Library/Application Support/tablar)
-  --port      overrides the port from config.yaml (default 8083)";
+  --port      for tests; the browser extension always connects to 8083 (the default)";
 
 struct Args {
     data_dir: PathBuf,
-    port: Option<u16>,
+    port: u16,
 }
 
 fn parse_args() -> Result<Args> {
     let mut args = Args {
         data_dir: default_data_dir(),
-        port: None,
+        port: PORT,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--data-dir" => args.data_dir = it.next().context(USAGE)?.into(),
-            "--port" => args.port = Some(it.next().context(USAGE)?.parse().context(USAGE)?),
+            "--port" => args.port = it.next().context(USAGE)?.parse().context(USAGE)?,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -83,11 +83,8 @@ fn start(
     server::EventReceiver<server::ServerEvent>,
 )> {
     let config_path = args.data_dir.join("config.yaml");
-    let mut config =
+    let config =
         Config::load(&config_path).with_context(|| format!("reading {}", config_path.display()))?;
-    if let Some(port) = args.port {
-        config.port = port;
-    }
     let db = db_path(&args.data_dir);
     info!("[main] database {}, config {:?}", db.display(), config);
 
@@ -99,8 +96,8 @@ fn start(
         Err(e) => warn!("[main] backup failed: {e:#}"),
     });
 
-    let tablar = Tablar::open(store, config.clone())?;
-    let (handle, events) = server::spawn(config.port)?;
+    let tablar = Tablar::open(store, config)?;
+    let (handle, events) = server::spawn(args.port)?;
     Ok((tablar, handle, events))
 }
 

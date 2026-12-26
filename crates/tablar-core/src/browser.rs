@@ -1,23 +1,23 @@
 //! What is currently open in the connected browsers, and which page the user
-//! is looking at. A pure reducer over [`BrowserEvent`]s.
+//! is looking at. A pure reducer over the snapshots that the extension sends.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::model::Millis;
-use crate::protocol::{BrowserEvent, BrowserEventType, Tab, Window};
+use crate::protocol::{Tab, Window};
+use crate::server::ClientId;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenTab {
-    pub tab_id: Option<i64>,
-    pub window_id: Option<i64>,
+    /// the browser that the tab belongs to; tab ids are only unique within it
+    pub client: ClientId,
+    pub tab_id: i64,
     pub url: String,
     pub title: String,
-    pub browser_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenWindow {
-    pub window_id: Option<i64>,
     pub browser_name: String,
     /// title of the active tab
     pub title: String,
@@ -28,36 +28,51 @@ pub struct OpenWindow {
 /// A change to the page the user is actively looking at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VisitChange {
-    Started { url: String, title: String },
-    Ended { url: String },
+    Started {
+        url: String,
+        title: String,
+    },
+    /// the page got its title after the visit had started
+    Retitled {
+        url: String,
+        title: String,
+    },
+    Ended {
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct ActivePage {
+    client: ClientId,
+    tab_id: i64,
     url: String,
-    tab_id: Option<i64>,
+    title: String,
 }
 
-struct Installation {
-    browser_name: String,
+#[derive(Default)]
+struct Browser {
+    name: String,
     windows: Vec<Window>,
+    /// window id -> when it was last seen focused
+    last_focused: HashMap<i64, Millis>,
 }
 
 #[derive(Default)]
 pub struct BrowserState {
-    /// keyed by the extension's installation id, ordered for stable output
-    installations: BTreeMap<String, Installation>,
+    /// ordered for stable output
+    browsers: BTreeMap<ClientId, Browser>,
     active: Option<ActivePage>,
     open_urls: HashSet<String>,
 }
 
-fn active_tab(tabs: &[Tab]) -> Option<&Tab> {
-    tabs.iter().find(|t| t.active)
+fn active_tab(window: &Window) -> Option<&Tab> {
+    window.tabs.iter().find(|t| t.active)
 }
 
 impl BrowserState {
     pub fn is_connected(&self) -> bool {
-        !self.installations.is_empty()
+        !self.browsers.is_empty()
     }
 
     pub fn is_open(&self, url: &str) -> bool {
@@ -67,8 +82,8 @@ impl BrowserState {
     /// Title of an open tab showing `url`, if any.
     pub fn tab_title(&self, url: &str) -> Option<&str> {
         self.tabs()
-            .filter(|t| t.url.as_deref() == Some(url))
-            .filter_map(|t| t.title.as_deref())
+            .filter(|t| t.url == url)
+            .map(|t| t.title.as_str())
             .find(|t| !t.is_empty() && *t != url)
     }
 
@@ -78,38 +93,48 @@ impl BrowserState {
 
     /// All tabs of all connected browsers (for favicon discovery).
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
-        self.installations
+        self.browsers
             .values()
-            .flat_map(|i| i.windows.iter().flat_map(|w| w.tabs.iter()))
+            .flat_map(|b| b.windows.iter().flat_map(|w| w.tabs.iter()))
+    }
+
+    pub fn has_tab(&self, client: ClientId, tab_id: i64) -> bool {
+        self.browsers.get(&client).is_some_and(|b| {
+            b.windows
+                .iter()
+                .any(|w| w.tabs.iter().any(|t| t.id == tab_id))
+        })
     }
 
     /// Open windows, most recently focused first.
     pub fn windows(&self) -> Vec<OpenWindow> {
         let mut out = Vec::new();
-        for inst in self.installations.values() {
-            for w in &inst.windows {
+        for (client, browser) in &self.browsers {
+            for w in &browser.windows {
                 let tabs: Vec<OpenTab> = w
                     .tabs
                     .iter()
-                    .filter_map(|t| {
-                        Some(OpenTab {
-                            tab_id: t.id,
-                            window_id: w.id,
-                            url: t.url.clone()?,
-                            title: t.title.clone().unwrap_or_default(),
-                            browser_name: inst.browser_name.clone(),
-                        })
+                    .filter(|t| !t.url.is_empty())
+                    .map(|t| OpenTab {
+                        client: *client,
+                        tab_id: t.id,
+                        url: t.url.clone(),
+                        title: t.title.clone(),
                     })
                     .collect();
                 if tabs.is_empty() {
                     continue;
                 }
-                let active = active_tab(&w.tabs);
+                let active = active_tab(w);
                 out.push(OpenWindow {
-                    window_id: w.id,
-                    browser_name: inst.browser_name.clone(),
-                    title: active.and_then(|t| t.title.clone()).unwrap_or_default(),
-                    last_focused: active.and_then(|t| t.last_accessed).map(|ms| ms as Millis),
+                    browser_name: browser.name.clone(),
+                    title: active.map(|t| t.title.clone()).unwrap_or_default(),
+                    // not seen focused since the browser connected: ask the browser
+                    last_focused: browser
+                        .last_focused
+                        .get(&w.id)
+                        .copied()
+                        .or_else(|| Some(active?.last_accessed? as Millis)),
                     tabs,
                 });
             }
@@ -119,199 +144,212 @@ impl BrowserState {
     }
 
     /// Forget a browser whose extension disconnected.
-    pub fn disconnect(&mut self, installation_id: &str) -> Vec<VisitChange> {
-        self.installations.remove(installation_id);
+    pub fn disconnect(&mut self, client: ClientId) -> Vec<VisitChange> {
+        self.browsers.remove(&client);
         self.recompute_open_urls();
-        self.end_active().into_iter().collect()
+        self.end_active_of(client).into_iter().collect()
     }
 
-    pub fn apply(&mut self, event: &BrowserEvent) -> Vec<VisitChange> {
-        let info = &event.runtime_info;
-        self.installations.insert(
-            info.installation_id.clone(),
-            Installation {
-                browser_name: info.browser_info.name.clone(),
-                windows: event.windows.clone(),
-            },
-        );
-        self.recompute_open_urls();
+    /// Takes over a browser's latest snapshot.
+    pub fn apply(
+        &mut self,
+        client: ClientId,
+        name: String,
+        windows: Vec<Window>,
+        now: Millis,
+    ) -> Vec<VisitChange> {
+        let browser = self.browsers.entry(client).or_default();
+        // a window that just lost the focus had it until now
+        for w in browser.windows.iter().chain(&windows) {
+            if w.focused {
+                browser.last_focused.insert(w.id, now);
+            }
+        }
+        browser
+            .last_focused
+            .retain(|id, _| windows.iter().any(|w| w.id == *id));
+        browser.name = name;
+        browser.windows = windows;
 
-        let focused_active = event
+        let page = browser
             .windows
             .iter()
             .find(|w| w.focused)
-            .and_then(|w| active_tab(&w.tabs))
-            .filter(|t| t.url.is_some());
+            .and_then(active_tab)
+            .filter(|t| !t.url.is_empty())
+            .map(|t| ActivePage {
+                client,
+                tab_id: t.id,
+                url: t.url.clone(),
+                title: t.title.clone(),
+            });
+        self.recompute_open_urls();
 
+        let Some(page) = page else {
+            // the user may be looking at a page in another browser: leave that one alone
+            return self.end_active_of(client).into_iter().collect();
+        };
         let mut changes = Vec::new();
-        match event.kind {
-            BrowserEventType::TabSwitched | BrowserEventType::WindowFocus => {
-                if let Some(tab) = focused_active {
-                    let url = tab.url.clone().unwrap_or_default();
-                    // re-sending the same tab (e.g. focus after focus) is not a new visit
-                    if self
-                        .active
-                        .as_ref()
-                        .is_some_and(|a| a.url == url && a.tab_id == tab.id)
-                    {
-                        return changes;
-                    }
-                    changes.extend(self.end_active());
-                    self.active = Some(ActivePage {
-                        url: url.clone(),
-                        tab_id: tab.id,
+        match &self.active {
+            Some(a) if (a.client, a.tab_id, &a.url) == (client, page.tab_id, &page.url) => {
+                if a.title != page.title {
+                    changes.push(VisitChange::Retitled {
+                        url: page.url.clone(),
+                        title: page.title.clone(),
                     });
-                    changes.push(VisitChange::Started {
-                        url,
-                        title: tab.title.clone().unwrap_or_default(),
-                    });
-                } else if event.kind == BrowserEventType::TabSwitched {
-                    // e.g. a tab opened from tablar while the browser is in the background
-                    changes.extend(self.end_active());
                 }
             }
-            BrowserEventType::WindowUnfocus => changes.extend(self.end_active()),
-            BrowserEventType::TabRemoved => {
-                if let (Some(removed), Some(active)) = (&event.removed_tab, &self.active)
-                    && removed.url.as_deref() == Some(active.url.as_str())
-                    && removed.id == active.tab_id
-                {
-                    changes.extend(self.end_active());
-                }
+            previous => {
+                changes.extend(
+                    previous
+                        .iter()
+                        .map(|a| VisitChange::Ended { url: a.url.clone() }),
+                );
+                changes.push(VisitChange::Started {
+                    url: page.url.clone(),
+                    title: page.title.clone(),
+                });
             }
-            BrowserEventType::WindowResized
-            | BrowserEventType::WsConnected
-            | BrowserEventType::Unknown => {}
         }
+        self.active = Some(page);
         changes
     }
 
-    fn end_active(&mut self) -> Option<VisitChange> {
+    fn end_active_of(&mut self, client: ClientId) -> Option<VisitChange> {
         self.active
-            .take()
+            .take_if(|a| a.client == client)
             .map(|a| VisitChange::Ended { url: a.url })
     }
 
     fn recompute_open_urls(&mut self) {
-        self.open_urls = self.tabs().filter_map(|t| t.url.clone()).collect();
+        self.open_urls = self
+            .tabs()
+            .filter(|t| !t.url.is_empty())
+            .map(|t| t.url.clone())
+            .collect();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{BrowserInfo, RuntimeInfo};
 
     fn tab(id: i64, url: &str, active: bool) -> Tab {
         Tab {
-            id: Some(id),
-            window_id: Some(1),
-            url: Some(url.into()),
-            title: Some(url.to_uppercase()),
+            id,
+            url: url.into(),
+            title: url.to_uppercase(),
             active,
             last_accessed: Some(id as f64),
             fav_icon_url: None,
         }
     }
 
-    fn event(kind: BrowserEventType, focused: bool, tabs: Vec<Tab>) -> BrowserEvent {
-        BrowserEvent {
-            kind,
-            windows: vec![Window {
-                id: Some(1),
-                focused,
-                tabs,
-                ..Default::default()
-            }],
-            runtime_info: RuntimeInfo {
-                browser_info: BrowserInfo {
-                    name: "Chrome".into(),
-                },
-                installation_id: "i".into(),
-            },
-            removed_tab: None,
+    fn window(id: i64, focused: bool, tabs: Vec<Tab>) -> Window {
+        Window { id, focused, tabs }
+    }
+
+    fn started(url: &str) -> VisitChange {
+        VisitChange::Started {
+            url: url.into(),
+            title: url.to_uppercase(),
         }
+    }
+
+    fn ended(url: &str) -> VisitChange {
+        VisitChange::Ended { url: url.into() }
     }
 
     #[test]
     fn tracks_visits_across_switches_and_unfocus() {
         let mut b = BrowserState::default();
-        let changes = b.apply(&event(
-            BrowserEventType::TabSwitched,
-            true,
-            vec![tab(1, "a", true), tab(2, "b", false)],
-        ));
+        let mut apply =
+            |focused, tabs| b.apply(1, "Chrome".into(), vec![window(1, focused, tabs)], 0);
+
+        let (a, other) = (tab(1, "a", true), tab(2, "b", false));
+        assert_eq!(apply(true, vec![a.clone(), other]), vec![started("a")]);
+        // the same page again is not a new visit
+        assert_eq!(apply(true, vec![a]), vec![]);
         assert_eq!(
-            changes,
-            vec![VisitChange::Started {
+            apply(true, vec![tab(1, "a", false), tab(2, "b", true)]),
+            vec![ended("a"), started("b")]
+        );
+        assert_eq!(apply(false, vec![tab(2, "b", true)]), vec![ended("b")]);
+        assert_eq!(apply(false, vec![tab(2, "b", true)]), vec![]);
+        assert_eq!(b.active_url(), None);
+        assert!(b.is_open("b") && !b.is_open("a"));
+    }
+
+    #[test]
+    fn a_late_title_does_not_start_a_new_visit() {
+        let mut b = BrowserState::default();
+        let mut page = tab(1, "a", true);
+        page.title = "a".into();
+        b.apply(1, "Chrome".into(), vec![window(1, true, vec![page])], 0);
+        assert_eq!(
+            b.apply(
+                1,
+                "Chrome".into(),
+                vec![window(1, true, vec![tab(1, "a", true)])],
+                0
+            ),
+            vec![VisitChange::Retitled {
                 url: "a".into(),
                 title: "A".into()
             }]
         );
-        assert!(b.is_open("b"));
-
-        let changes = b.apply(&event(
-            BrowserEventType::TabSwitched,
-            true,
-            vec![tab(1, "a", false), tab(2, "b", true)],
-        ));
-        assert_eq!(
-            changes,
-            vec![
-                VisitChange::Ended { url: "a".into() },
-                VisitChange::Started {
-                    url: "b".into(),
-                    title: "B".into()
-                }
-            ]
-        );
-
-        // repeated focus on the same tab is not a new visit
-        assert!(
-            b.apply(&event(
-                BrowserEventType::WindowFocus,
-                true,
-                vec![tab(2, "b", true)]
-            ))
-            .is_empty()
-        );
-
-        let changes = b.apply(&event(
-            BrowserEventType::WindowUnfocus,
-            false,
-            vec![tab(2, "b", true)],
-        ));
-        assert_eq!(changes, vec![VisitChange::Ended { url: "b".into() }]);
-        assert_eq!(b.active_url(), None);
     }
 
     #[test]
     fn closing_the_active_tab_ends_the_visit() {
         let mut b = BrowserState::default();
-        b.apply(&event(
-            BrowserEventType::WindowFocus,
-            true,
-            vec![tab(1, "a", true)],
-        ));
-        let mut ev = event(BrowserEventType::TabRemoved, true, vec![]);
-        ev.removed_tab = Some(tab(1, "a", true));
-        assert_eq!(b.apply(&ev), vec![VisitChange::Ended { url: "a".into() }]);
+        b.apply(
+            1,
+            "Chrome".into(),
+            vec![window(1, true, vec![tab(1, "a", true)])],
+            0,
+        );
+        assert_eq!(b.apply(1, "Chrome".into(), vec![], 0), vec![ended("a")]);
         assert!(!b.is_open("a"));
         assert!(b.windows().is_empty());
     }
 
     #[test]
-    fn disconnect_forgets_windows() {
+    fn switching_browsers_works_in_either_order() {
         let mut b = BrowserState::default();
-        b.apply(&event(
-            BrowserEventType::WsConnected,
-            true,
-            vec![tab(1, "a", true)],
-        ));
-        assert_eq!(b.windows().len(), 1);
-        assert_eq!(b.windows()[0].title, "A");
-        b.disconnect("i");
+        let on = |url| vec![window(1, true, vec![tab(1, url, true)])];
+        let off = |url| vec![window(1, false, vec![tab(1, url, true)])];
+        b.apply(1, "Chrome".into(), on("a"), 0);
+        // the new browser reports its focus before the old one reports that it lost it
+        assert_eq!(
+            b.apply(2, "Brave".into(), on("b"), 0),
+            vec![ended("a"), started("b")]
+        );
+        assert_eq!(b.apply(1, "Chrome".into(), off("a"), 0), vec![]);
+        assert_eq!(b.active_url(), Some("b"));
+        assert_eq!(b.disconnect(1), vec![]);
+        assert_eq!(b.disconnect(2), vec![ended("b")]);
         assert!(!b.is_connected());
-        assert!(!b.is_open("a"));
+    }
+
+    #[test]
+    fn windows_are_sorted_by_last_focus() {
+        let mut b = BrowserState::default();
+        let two = |first, second| {
+            vec![
+                window(1, first, vec![tab(10, "a", true)]),
+                window(2, second, vec![tab(20, "b", true)]),
+            ]
+        };
+        let titles = |b: &BrowserState| -> Vec<String> {
+            b.windows().into_iter().map(|w| w.title).collect()
+        };
+        // nothing was focused yet: use the browser's own access times
+        b.apply(1, "Chrome".into(), two(false, false), 100);
+        assert_eq!(titles(&b), ["B", "A"]);
+        b.apply(1, "Chrome".into(), two(true, false), 200);
+        assert_eq!(titles(&b), ["A", "B"]);
+        b.apply(1, "Chrome".into(), two(false, false), 300);
+        assert_eq!(b.windows()[0].last_focused, Some(300));
     }
 }

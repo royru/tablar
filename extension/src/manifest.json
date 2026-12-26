@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "tablar",
+  "description": "Connects your browser to the tablar app on this Mac.",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArDBVXHwHk4BwwQWEI95vJ7nNW3dqkAnOG3/RuLP8cYtAaKeApS0woQ64Gq2PmUDqWv6d3j8y5KdZxEdsbrb+WG8ZBoE45t23BZEuHhcchI3dOsiEQvh5aZ9aiMbLGu+nWofYYw/TE1PIjp6AuI0piSGbMZo+rDRltv4jZJl/6d7sBVb7TC6gtWm0G2PwW0gSUhfu85tjiOhUlYhq8HiDWuhyBdJ0wtwv+MRiG6oAg5LRmARszOuFwdoEedWZLo6yZN4KD4nKLNp5tLOyuCtIFn/b2UuEem8FymctCeYAygW83USX6jW1hcidtwyeus0Y9MV7ThuGK4FgyHloOqbqHwIDAQAB",
+  "minimum_chrome_version": "121",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": ["tabs", "tabGroups", "webNavigation", "contextMenus", "alarms"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "shelve": {
+      "suggested_key": { "default": "Ctrl+Shift+S", "mac": "Command+Shift+S" },
+      "description": "Shelve this page (or the selected tabs)"
+    },
+    "shelve-window": {
+      "description": "Shelve all pages of this window"
+    },
+    "group": {
+      "description": "Group this page (or the selected tabs)"
+    },
+    "group-window": {
+      "suggested_key": { "default": "Ctrl+Shift+K", "mac": "Command+Shift+K" },
+      "description": "Group all pages of this window"
+    }
+  }
+}

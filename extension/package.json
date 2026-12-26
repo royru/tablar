@@ -1,0 +1,13 @@
+{
+  "name": "tablar-extension",
+  "private": true,
+  "description": "Only for type checking. The extension itself has no dependencies and no build step.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.1.2"
+  }
+}

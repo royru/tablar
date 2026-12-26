@@ -23,23 +23,15 @@ pub fn db_path(data_dir: &Path) -> PathBuf {
     data_dir.join("tablar.sqlite")
 }
 
+/// The WebSocket port; it is also hardcoded in `extension/src/connection.js`.
+pub const PORT: u16 = 8083;
+
 /// The subset of the legacy `config.yaml` that still applies. Unknown keys
 /// (appMode, studyMode, globalShortcut, ...) are ignored.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub open_tabs_in_new_window: bool,
-    /// WebSocket port the browser extension connects to.
-    pub port: u16,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            open_tabs_in_new_window: false,
-            port: 8083,
-        }
-    }
 }
 
 impl Config {
@@ -65,8 +57,7 @@ mod tests {
         assert_eq!(
             c,
             Config {
-                open_tabs_in_new_window: true,
-                port: 8083
+                open_tabs_in_new_window: true
             }
         );
     }

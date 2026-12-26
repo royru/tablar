@@ -21,15 +21,14 @@ use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::{StatusCode, header::ORIGIN};
 use tungstenite::{Message, WebSocket};
 
-use crate::protocol::{Inbound, Outbound, parse_inbound};
+use crate::protocol::{Inbound, Outbound};
 
 pub type ClientId = u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// the browser the user interacted with most recently, else everyone
+    /// the browser the user worked in most recently, else the last one that connected
     LastUsed,
-    All,
     Client(ClientId),
 }
 
@@ -60,16 +59,12 @@ impl ServerHandle {
             Err(e) => return warn!("[server] could not serialize {msg:?}: {e}"),
         };
         let reg = self.registry.lock().unwrap();
-        let recipients: Vec<&Sender<String>> = match target {
-            Target::Client(id) => reg.clients.get(&id).into_iter().collect(),
-            Target::LastUsed => match reg.last_used.and_then(|id| reg.clients.get(&id)) {
-                Some(s) => vec![s],
-                None => reg.clients.values().collect(),
-            },
-            Target::All => reg.clients.values().collect(),
+        let id = match target {
+            Target::Client(id) => Some(id),
+            Target::LastUsed => reg.last_used.or_else(|| reg.clients.keys().max().copied()),
         };
-        for s in recipients {
-            let _ = s.send(text.clone());
+        if let Some(client) = id.and_then(|id| reg.clients.get(&id)) {
+            let _ = client.send(text);
         }
     }
 
@@ -109,15 +104,15 @@ pub fn spawn(port: u16) -> Result<(ServerHandle, EventReceiver<ServerEvent>)> {
 }
 
 /// Browsers let any website open a WebSocket to localhost, but always send the page's
-/// origin along. Only browser extensions may connect; clients without an origin are
+/// origin along. Only tablar's own extension may connect; clients without an origin are
 /// not browsers (local scripts, tests).
+///
+/// The id follows from the `key` in `extension/src/manifest.json`, so it is the same in
+/// every browser and folder. The Chrome Web Store would assign another one.
+const EXTENSION_ORIGIN: &str = "chrome-extension://jhfglegkcplekjakigohfeelemoanain";
+
 fn origin_allowed(origin: Option<&[u8]>) -> bool {
-    const EXTENSIONS: [&[u8]; 3] = [
-        b"chrome-extension://",
-        b"moz-extension://",
-        b"safari-web-extension://",
-    ];
-    origin.is_none_or(|o| EXTENSIONS.iter().any(|scheme| o.starts_with(scheme)))
+    origin.is_none_or(|o| o == EXTENSION_ORIGIN.as_bytes())
 }
 
 #[allow(clippy::result_large_err)] // the signature is given by tungstenite
@@ -178,6 +173,7 @@ fn run(
     handle: &ServerHandle,
     events: &async_channel::Sender<ServerEvent>,
 ) -> Result<()> {
+    let mut warned = false;
     loop {
         loop {
             match outbox.try_recv() {
@@ -189,15 +185,23 @@ fn run(
 
         match ws.read() {
             Ok(Message::Text(text)) => {
-                handle.registry.lock().unwrap().last_used = Some(id);
-                match parse_inbound(text.as_str()) {
-                    Ok(Inbound::Ignored(_)) => {}
+                match serde_json::from_str::<Inbound>(text.as_str()) {
+                    Ok(Inbound::Ping) => {}
                     Ok(msg) => {
+                        if msg.is_user_activity() {
+                            handle.registry.lock().unwrap().last_used = Some(id);
+                        }
                         if events.send_blocking(ServerEvent::Message(id, msg)).is_err() {
                             return Ok(()); // app shut down
                         }
                     }
-                    Err(e) => warn!("[server] unparseable message from client {id}: {e}"),
+                    Err(e) if !warned => {
+                        warned = true;
+                        warn!(
+                            "[server] client {id} sends messages tablar does not understand: {e}"
+                        );
+                    }
+                    Err(e) => debug!("[server] client {id}: {e}"),
                 }
             }
             Ok(Message::Close(_)) => return Ok(()),
@@ -215,7 +219,6 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::OpenTabsRequest;
 
     fn next(events: &EventReceiver<ServerEvent>) -> ServerEvent {
         for _ in 0..500 {
@@ -237,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn only_extensions_may_connect_from_a_browser() {
+    fn only_our_extension_may_connect_from_a_browser() {
         use tungstenite::client::IntoClientRequest;
 
         let port = free_port();
@@ -252,9 +255,13 @@ mod tests {
             tungstenite::connect(request)
         };
 
-        assert!(connect("chrome-extension://abcdef").is_ok());
-        assert!(connect("moz-extension://0b1c-2d3e").is_ok());
-        for origin in ["https://example.com", "http://localhost:3000", "null"] {
+        assert!(connect(EXTENSION_ORIGIN).is_ok());
+        for origin in [
+            "https://example.com",
+            "http://localhost:3000",
+            "null",
+            "chrome-extension://abcdef",
+        ] {
             match connect(origin) {
                 Err(tungstenite::Error::Http(r)) => assert_eq!(r.status(), StatusCode::FORBIDDEN),
                 other => panic!("{origin} was not rejected: {other:?}"),
@@ -273,26 +280,25 @@ mod tests {
         };
 
         client
-            .send(Message::text(
-                r#"{"endpoint":"curation","data":{"location":"shelf","tabs":[]}}"#,
-            ))
+            .send(Message::text(r#"{"type":"shelve","urls":[]}"#))
             .unwrap();
-        let ServerEvent::Message(from, Inbound::Curation(_)) = next(&events) else {
+        let ServerEvent::Message(from, Inbound::Shelve { .. }) = next(&events) else {
             panic!()
         };
         assert_eq!(from, id);
 
         handle.send(
             Target::LastUsed,
-            &Outbound::OpenTabs(OpenTabsRequest {
+            &Outbound::OpenTabs {
                 urls: vec!["u".into()],
                 label: None,
-            }),
+                new_window: false,
+            },
         );
         let reply = client.read().unwrap();
         assert_eq!(
             reply.into_text().unwrap().as_str(),
-            r#"{"endpoint":"open-tabs","data":{"urls":["u"]}}"#
+            r#"{"type":"open-tabs","urls":["u"],"newWindow":false}"#
         );
 
         client.close(None).unwrap();
@@ -304,5 +310,47 @@ mod tests {
             }
         }
         assert_eq!(handle.client_count(), 0);
+    }
+
+    #[test]
+    fn last_used_is_the_browser_the_user_works_in() {
+        let port = free_port();
+        let (handle, events) = spawn(port).unwrap();
+        let connect = || {
+            let (client, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}")).unwrap();
+            let ServerEvent::Connected(id) = next(&events) else {
+                panic!()
+            };
+            (client, id)
+        };
+        let (mut first, first_id) = connect();
+        let (mut second, _) = connect();
+        let open = Outbound::OpenTabs {
+            urls: vec![],
+            label: None,
+            new_window: false,
+        };
+
+        // nobody was active yet: the latest connection, and only that one
+        handle.send(Target::LastUsed, &open);
+        assert!(second.read().unwrap().is_text());
+
+        // background noise and unknown messages from the second browser do not count
+        first
+            .send(Message::text(
+                r#"{"type":"browser","name":"a","windows":[{"id":1,"focused":true,"tabs":[]}]}"#,
+            ))
+            .unwrap();
+        assert!(matches!(next(&events), ServerEvent::Message(id, _) if id == first_id));
+        for noise in [
+            r#"{"endpoint":"event","data":{}}"#,
+            r#"{"type":"ping"}"#,
+            r#"{"type":"browser","name":"b","windows":[]}"#,
+        ] {
+            second.send(Message::text(noise)).unwrap();
+        }
+        assert!(matches!(next(&events), ServerEvent::Message(..)));
+        handle.send(Target::LastUsed, &open);
+        assert!(first.read().unwrap().is_text());
     }
 }

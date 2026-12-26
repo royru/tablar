@@ -1,16 +1,14 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use log::{debug, warn};
 
-use crate::browser::{BrowserState, OpenWindow, VisitChange};
+use crate::browser::{BrowserState, OpenTab, OpenWindow, VisitChange};
 use crate::config::Config;
 use crate::model::{Favicon, Group, Millis, PageMeta, now_ms};
-use crate::protocol::{
-    CloseTabRequest, ConfigRequest, CurationLocation, Inbound, OpenTabsRequest, Outbound,
-};
+use crate::protocol::{Inbound, Outbound, TabRef};
 use crate::search;
 use crate::server::{ClientId, Target};
 use crate::shelf::Shelf;
@@ -51,8 +49,8 @@ pub struct Tablar {
     queries: HashMap<String, Vec<String>>,
     /// visit starts of pages currently being looked at
     open_visits: HashMap<String, Millis>,
-    /// client -> extension installation id
-    clients: HashMap<ClientId, String>,
+    /// (browser, tab) -> searches at the start of the links that the tab followed
+    trails: HashMap<(ClientId, i64), Vec<String>>,
     favicons: RefCell<HashMap<String, Option<Arc<Favicon>>>>,
     favicons_in_flight: HashSet<String>,
 }
@@ -73,7 +71,7 @@ impl Tablar {
             browser: BrowserState::default(),
             queries: HashMap::new(),
             open_visits: HashMap::new(),
-            clients: HashMap::new(),
+            trails: HashMap::new(),
             favicons: RefCell::default(),
             favicons_in_flight: HashSet::new(),
         })
@@ -264,29 +262,57 @@ impl Tablar {
 
     // ---- browser commands ----------------------------------------------
 
-    /// Opens pages in the most recently used browser. If they all belong to
-    /// one group, its label is passed along (Chrome turns it into a tab group).
+    /// Opens pages in the most recently used browser. Several pages of one labelled group
+    /// go into a tab group of that name.
     pub fn open_pages(&self, urls: Vec<String>) -> Effects {
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for url in &urls {
-            for g in self.shelf.groups_for_url(url) {
-                *counts.entry(g.id.as_str()).or_default() += 1;
-            }
-        }
-        let label = counts
-            .into_iter()
-            .filter(|(_, n)| *n == urls.len())
-            .filter_map(|(id, _)| self.shelf.get(id))
-            .map(|g| g.label.clone())
-            .find(|l| !l.is_empty());
+        let label = (urls.len() > 1)
+            .then(|| self.shared_group(&urls))
+            .flatten()
+            .map(|g| g.label.clone());
         Effects::default().send(
             Target::LastUsed,
-            Outbound::OpenTabs(OpenTabsRequest { urls, label }),
+            Outbound::OpenTabs {
+                urls,
+                label,
+                new_window: self.config.open_tabs_in_new_window,
+            },
         )
     }
 
-    pub fn close_tabs(&self, requests: Vec<CloseTabRequest>) -> Effects {
-        Effects::default().send(Target::All, Outbound::CloseTabs(requests))
+    /// The labelled group that has all the pages; if there are several, the one with the
+    /// fewest other pages.
+    fn shared_group(&self, urls: &[String]) -> Option<&Group> {
+        self.groups()
+            .into_iter()
+            .filter(|g| !g.label.is_empty() && urls.iter().all(|u| g.pages.contains(u)))
+            .min_by_key(|g| g.pages.len())
+    }
+
+    pub fn close_tabs(&self, tabs: Vec<OpenTab>) -> Effects {
+        let mut by_client: BTreeMap<ClientId, Vec<TabRef>> = BTreeMap::new();
+        for tab in tabs {
+            by_client.entry(tab.client).or_default().push(TabRef {
+                id: tab.tab_id,
+                url: tab.url,
+            });
+        }
+        by_client
+            .into_iter()
+            .fold(Effects::default(), |effects, (client, tabs)| {
+                effects.send(Target::Client(client), Outbound::CloseTabs { tabs })
+            })
+    }
+
+    /// Closes every tab, in any browser, that shows one of the pages.
+    pub fn close_pages(&self, urls: &[String]) -> Effects {
+        self.close_tabs(
+            self.browser
+                .windows()
+                .into_iter()
+                .flat_map(|w| w.tabs)
+                .filter(|t| urls.contains(&t.url))
+                .collect(),
+        )
     }
 
     // ---- extension messages --------------------------------------------
@@ -294,68 +320,39 @@ impl Tablar {
     pub fn handle_message(&mut self, client: ClientId, msg: Inbound) -> Result<Effects> {
         let mut effects = Effects::default();
         match msg {
-            Inbound::Event(event) => {
-                self.clients
-                    .insert(client, event.runtime_info.installation_id.clone());
-                let changes = self.browser.apply(&event);
+            Inbound::Browser { name, windows } => {
+                let changes = self.browser.apply(client, name, windows, now_ms());
                 self.apply_visits(changes)?;
+                let browser = &self.browser;
+                self.trails
+                    .retain(|(c, tab), _| *c != client || browser.has_tab(client, *tab));
                 effects.fetch_favicons = self.missing_favicons();
-                if event.kind == crate::protocol::BrowserEventType::WsConnected {
-                    effects.send.push((
-                        Target::Client(client),
-                        Outbound::Config(ConfigRequest {
-                            app_mode: "gstell",
-                            open_tabs_in_new_window: self.config.open_tabs_in_new_window,
-                        }),
-                    ));
-                }
             }
-            Inbound::Curation(curation) => {
-                let urls: Vec<String> = curation.tabs.into_iter().filter_map(|t| t.url).collect();
-                match curation.location {
-                    CurationLocation::History => effects.select_pages = urls,
-                    CurationLocation::Shelf => {
-                        for url in urls {
-                            // don't pile up duplicates of a page that is already shelved
-                            if self.shelf.groups_for_url(&url).any(|g| !g.is_structured()) {
-                                continue;
-                            }
-                            self.save(Group::new("", vec![url]))?;
-                        }
+            Inbound::Navigation {
+                tab_id,
+                opener_tab_id,
+                url,
+                follows_link,
+            } => self.follow(client, tab_id, opener_tab_id, url, follows_link),
+            Inbound::Select { urls } => effects.select_pages = urls,
+            Inbound::Shelve { urls } => {
+                for url in urls {
+                    // don't pile up duplicates of a page that is already shelved
+                    if self.shelf.groups_for_url(&url).any(|g| !g.is_structured()) {
+                        continue;
                     }
+                    self.save(Group::new("", vec![url]))?;
                 }
             }
-            Inbound::Sequence(update) => {
-                // queries on search result pages that led to the last page of the sequence
-                if let Some((head, rest)) = update.sequence.split_last()
-                    && let Some(head_url) = &head.tab.url
-                {
-                    for detail in rest {
-                        if let Some(q) = detail
-                            .tab
-                            .url
-                            .as_deref()
-                            .and_then(urls::search_engine_query)
-                        {
-                            self.queries.entry(head_url.clone()).or_default().push(q);
-                        }
-                    }
-                }
-            }
-            Inbound::Ignored(_) => {}
+            Inbound::Ping => {}
         }
         Ok(effects)
     }
 
     pub fn handle_disconnected(&mut self, client: ClientId) -> Result<()> {
-        if let Some(installation) = self.clients.remove(&client) {
-            // another connection of the same browser may still be alive
-            if !self.clients.values().any(|i| *i == installation) {
-                let changes = self.browser.disconnect(&installation);
-                self.apply_visits(changes)?;
-            }
-        }
-        Ok(())
+        self.trails.retain(|(c, _), _| *c != client);
+        let changes = self.browser.disconnect(client);
+        self.apply_visits(changes)
     }
 
     pub fn favicon_fetched(&mut self, req: &FaviconRequest, result: Result<Favicon>) -> Result<()> {
@@ -390,6 +387,35 @@ impl Tablar {
     }
 
     // ---- internals -----------------------------------------------------
+
+    /// Remembers which searches led to a page, following links across tabs.
+    fn follow(
+        &mut self,
+        client: ClientId,
+        tab: i64,
+        opener: Option<i64>,
+        url: String,
+        follows_link: bool,
+    ) {
+        let mut trail = Vec::new();
+        if follows_link {
+            trail = self
+                .trails
+                .get(&(client, tab))
+                .or_else(|| self.trails.get(&(client, opener?)))
+                .cloned()
+                .unwrap_or_default();
+        }
+        if !trail.is_empty() {
+            self.queries.insert(url.clone(), trail.clone());
+        }
+        if let Some(query) = urls::search_engine_query(&url)
+            && trail.last() != Some(&query)
+        {
+            trail.push(query);
+        }
+        self.trails.insert((client, tab), trail);
+    }
 
     fn save(&mut self, group: Group) -> Result<()> {
         // remember titles of pages curated straight from open tabs, which may never have been focused
@@ -431,6 +457,13 @@ impl Tablar {
                     }
                     self.open_visits.insert(url, now);
                 }
+                VisitChange::Retitled { url, title } => {
+                    if !title.is_empty() && title != url {
+                        let page = self.pages.entry(url.clone()).or_default();
+                        page.title = title;
+                        self.store.writer().save_page_title(&url, &page.title)?;
+                    }
+                }
                 VisitChange::Ended { url } => {
                     if let Some(start) = self.open_visits.remove(&url) {
                         self.store.writer().insert_visit(&url, start, Some(now))?;
@@ -447,7 +480,7 @@ impl Tablar {
         let tabs: Vec<(String, String)> = self
             .browser
             .tabs()
-            .filter_map(|t| Some((t.url.clone()?, t.fav_icon_url.clone()?)))
+            .filter_map(|t| Some((t.url.clone(), t.fav_icon_url.clone()?)))
             .collect();
         for (url, favicon_url) in tabs {
             let Some(host) = urls::host(&url) else {
@@ -487,33 +520,24 @@ mod tests {
 
     fn tab(id: i64, url: &str, active: bool) -> Tab {
         Tab {
-            id: Some(id),
-            window_id: Some(1),
-            url: Some(url.into()),
-            title: Some(format!("title of {url}")),
+            id,
+            url: url.into(),
+            title: format!("title of {url}"),
             active,
             fav_icon_url: Some(format!("{url}/favicon.ico")),
             ..Default::default()
         }
     }
 
-    fn event(kind: BrowserEventType, tabs: Vec<Tab>) -> Inbound {
-        Inbound::Event(BrowserEvent {
-            kind,
+    fn browser(focused: bool, tabs: Vec<Tab>) -> Inbound {
+        Inbound::Browser {
+            name: "Chrome".into(),
             windows: vec![Window {
-                id: Some(1),
-                focused: true,
+                id: 1,
+                focused,
                 tabs,
-                ..Default::default()
             }],
-            runtime_info: RuntimeInfo {
-                browser_info: BrowserInfo {
-                    name: "Firefox".into(),
-                },
-                installation_id: "inst".into(),
-            },
-            removed_tab: None,
-        })
+        }
     }
 
     #[test]
@@ -549,42 +573,57 @@ mod tests {
     }
 
     #[test]
-    fn open_pages_uses_shared_group_label() -> Result<()> {
+    fn opening_a_group_passes_its_label() -> Result<()> {
         let mut g = tablar();
-        g.create_group("trip", vec!["a".into(), "b".into()])?;
-        g.create_group("", vec!["a".into()])?;
-        let effects = g.open_pages(vec!["a".into(), "b".into()]);
+        let urls = |list: &[&str]| list.iter().map(|u| u.to_string()).collect::<Vec<_>>();
+        g.create_group("everything", urls(&["a", "b", "c"]))?;
+        g.create_group("trip", urls(&["a", "b"]))?;
+        g.create_group("", urls(&["c", "d"]))?;
+        let label = |list: &[&str]| match g.open_pages(urls(list)).send.remove(0).1 {
+            Outbound::OpenTabs { label, .. } => label,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(label(&["a", "b"]).as_deref(), Some("trip"));
+        assert_eq!(label(&["b", "c"]).as_deref(), Some("everything"));
+        assert_eq!(label(&["c", "d"]), None, "the group has no label");
+        assert_eq!(label(&["a", "d"]), None, "not in the same group");
+        assert_eq!(label(&["a"]), None, "a single page needs no tab group");
+        Ok(())
+    }
+
+    #[test]
+    fn closing_pages_finds_their_tabs_in_every_browser() -> Result<()> {
+        let mut g = tablar();
+        g.handle_message(
+            1,
+            browser(true, vec![tab(1, "a", true), tab(2, "b", false)]),
+        )?;
+        g.handle_message(
+            2,
+            browser(false, vec![tab(1, "c", true), tab(5, "a", false)]),
+        )?;
+        let close = |id, url: &str| Outbound::CloseTabs {
+            tabs: vec![TabRef {
+                id,
+                url: url.into(),
+            }],
+        };
         assert_eq!(
-            effects.send,
-            vec![(
-                Target::LastUsed,
-                Outbound::OpenTabs(OpenTabsRequest {
-                    urls: vec!["a".into(), "b".into()],
-                    label: Some("trip".into())
-                })
-            )]
+            g.close_pages(&["a".into(), "not open".into()]).send,
+            vec![
+                (Target::Client(1), close(1, "a")),
+                (Target::Client(2), close(5, "a"))
+            ]
         );
-        let effects = g.open_pages(vec!["x".into()]);
-        assert!(matches!(&effects.send[0].1, Outbound::OpenTabs(r) if r.label.is_none()));
+        assert!(g.close_pages(&["not open".into()]).send.is_empty());
         Ok(())
     }
 
     #[test]
     fn extension_connect_tracks_tabs_visits_and_favicons() -> Result<()> {
         let mut g = tablar();
-        let effects = g.handle_message(
-            1,
-            event(
-                BrowserEventType::WsConnected,
-                vec![tab(1, "https://a.com", true)],
-            ),
-        )?;
-        // the new client gets the config (which enables its context menus)
-        assert_eq!(effects.send.len(), 1);
-        assert!(matches!(
-            effects.send[0],
-            (Target::Client(1), Outbound::Config(_))
-        ));
+        let effects = g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
+        assert!(effects.send.is_empty());
         assert_eq!(
             effects.fetch_favicons,
             vec![FaviconRequest {
@@ -595,13 +634,7 @@ mod tests {
         assert!(g.is_open("https://a.com"));
 
         // no duplicate fetch while in flight
-        let effects = g.handle_message(
-            1,
-            event(
-                BrowserEventType::TabSwitched,
-                vec![tab(1, "https://a.com", true)],
-            ),
-        )?;
+        let effects = g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
         assert!(effects.fetch_favicons.is_empty());
         assert_eq!(g.title("https://a.com"), "title of https://a.com");
         assert!(g.last_visit("https://a.com").is_some());
@@ -627,20 +660,14 @@ mod tests {
     }
 
     #[test]
-    fn manual_curation_to_shelf_and_history() -> Result<()> {
+    fn shelving_and_selecting_pages() -> Result<()> {
         let mut g = tablar();
-        let curation = |location| {
-            Inbound::Curation(ManualCuration {
-                runtime_info: RuntimeInfo::default(),
-                tabs: vec![tab(1, "u", true)],
-                location,
-            })
-        };
-        g.handle_message(1, curation(CurationLocation::Shelf))?;
-        g.handle_message(1, curation(CurationLocation::Shelf))?;
+        let urls = vec!["u".to_string()];
+        g.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
+        g.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
         assert_eq!(g.groups().len(), 1, "same page is not shelved twice");
 
-        let effects = g.handle_message(1, curation(CurationLocation::History))?;
+        let effects = g.handle_message(1, Inbound::Select { urls })?;
         assert_eq!(effects.select_pages, vec!["u"]);
         Ok(())
     }
@@ -651,10 +678,7 @@ mod tests {
         let (shelved, _) = g.create_group("", vec!["s".into()])?;
         let (structured, _) = g.create_group("keep", vec!["k1".into(), "k2".into()])?;
         // an open tab that was never focused: its title comes from the tab
-        g.handle_message(
-            1,
-            event(BrowserEventType::WindowUnfocus, vec![tab(1, "t", false)]),
-        )?;
+        g.handle_message(1, browser(false, vec![tab(1, "t", false)]))?;
         assert_eq!(g.title("t"), "title of t");
 
         let selection = vec![
@@ -692,27 +716,48 @@ mod tests {
     }
 
     #[test]
-    fn search_sequences_propose_labels() -> Result<()> {
+    fn searches_propose_labels() -> Result<()> {
         let mut g = tablar();
-        let nav = |url: &str| NavigationDetail {
-            tab: Tab {
-                url: Some(url.into()),
-                ..Default::default()
-            },
+        let mut go = |tab_id, opener_tab_id, url: &str, follows_link| {
+            g.handle_message(
+                1,
+                Inbound::Navigation {
+                    tab_id,
+                    opener_tab_id,
+                    url: url.into(),
+                    follows_link,
+                },
+            )
         };
-        g.handle_message(
+        go(
             1,
-            Inbound::Sequence(SequenceUpdate {
-                sequence: vec![
-                    nav("https://www.google.com/search?q=gpui+text+input"),
-                    nav("https://zed.dev/docs"),
-                ],
-            }),
+            None,
+            "https://www.google.com/search?q=gpui+text+input",
+            false,
         )?;
-        assert_eq!(
-            g.propose_label(&["https://zed.dev/docs".into()]),
-            "gpui text input"
-        );
+        go(1, None, "https://zed.dev/docs", true)?;
+        // a link opened in a new tab continues the trail, a typed address does not
+        go(2, Some(1), "https://zed.dev/blog", true)?;
+        go(1, None, "https://example.com", false)?;
+        go(1, None, "https://example.com/next", true)?;
+
+        for url in ["https://zed.dev/docs", "https://zed.dev/blog"] {
+            assert_eq!(g.propose_label(&[url.into()]), "gpui text input");
+        }
+        for url in ["https://example.com", "https://example.com/next"] {
+            assert_eq!(g.propose_label(&[url.into()]), "");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_that_arrives_late_is_saved() -> Result<()> {
+        let mut g = tablar();
+        let mut loading = tab(1, "https://a.com", true);
+        loading.title = String::new();
+        g.handle_message(1, browser(true, vec![loading]))?;
+        g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
+        assert_eq!(g.store().load_pages()?[0].1.title, "title of https://a.com");
         Ok(())
     }
 }

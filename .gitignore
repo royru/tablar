@@ -14,3 +14,6 @@
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Type checking for the browser extension
+node_modules/

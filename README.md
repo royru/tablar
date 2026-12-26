@@ -9,8 +9,8 @@
 > [this paper](https://dl.acm.org/doi/10.1145/3772318.3791979). It is not the original
 > implementation and may not match its behavior.
 
-Capture and curate the web pages of your work, together with the
-[context-browser-extension](https://github.com/HASEL-UZH/context-browser-extension).
+Capture and curate the web pages of your work. tablar consists of a Mac app and a small
+extension for Chrome and other Chromium browsers (version 121 or newer).
 
 tablar (Swiss German for a shelf board, and a home for your tabs) is a native macOS app written in Rust with [gpui](https://gpui.rs) and
 [gpui-component](https://github.com/longbridge/gpui-kit).
@@ -29,10 +29,27 @@ There are no downloads yet, so you build the app yourself. You need:
 
 Then:
 
-1. Quit tablar if it is running, and the legacy Gstell app: both listen on port 8083.
+1. Quit tablar if it is running.
 2. Drag `target/release/tablar.app` into your Applications folder, replacing an older version.
    Your data is stored elsewhere and is kept.
-3. Open tablar. The browser extension connects the next time you open or switch a tab.
+3. Open tablar.
+
+### Browser extension
+
+Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**
+and choose the folder `extension/src`. Keep that folder: the browser loads the extension from
+there.
+
+The extension finds the app by itself, within 30 seconds after either of them starts. While
+they are connected, the context menu of web pages and links has a tablar entry. If you select
+several tabs (`⌘`-click them), **Shelve** and **Group** take all of them.
+
+`⇧⌘S` shelves the current page or the selected tabs, and `⇧⌘K` groups all pages of the window.
+You can change these shortcuts, and add ones for the other actions, at
+`chrome://extensions/shortcuts`.
+
+The extension can read the addresses and titles of your tabs, but not the content of pages.
+It only talks to the tablar app on the same Mac.
 
 ## Layout
 
@@ -40,13 +57,15 @@ Then:
 crates/
   tablar-core/    no UI: model, SQLite store, search, browser state, extension protocol + WebSocket server
   tablar/         the gpui app (model entity + window)
+extension/
+  src/            the browser extension: plain JavaScript, loaded by the browser as it is
+  protocol.d.ts   the messages between extension and app (Rust side: tablar-core/src/protocol.rs)
 scripts/bundle-macos.sh   builds and signs target/release/tablar.app
 ```
 
 ### Architecture
 
-The legacy app wired ~20 global event emitters between modules. That is replaced by a
-one-directional flow:
+Data flows in one direction:
 
 ```
  browser extension ──ws──▶ server thread ──channel──▶ AppModel ──▶ Tablar (core)
@@ -65,23 +84,33 @@ one-directional flow:
 * `TablarView` keeps only UI state: selection, filter, what is expanded, which title is
   being edited.
 
+* The extension keeps no state that matters, because Chrome may stop its service worker at any
+  time. It sends a snapshot of all windows and tabs after every change; the app works out
+  visits, focus times and which search led to a page.
+
 ## Development
 
 Requires the toolchain pinned in `rust-toolchain.toml` (installed automatically by rustup).
 
 ```sh
-cargo dev               # run the app on target/dev-data (empty at first), port 8084
+cargo dev               # run the app on target/dev-data (empty at first)
 cargo test --workspace
 ```
 
-`cargo dev` is an alias in `.cargo/config.toml`. The browser extension connects to ports
-8083, 8084 and 8085 and sends every event to all of them, so a running extension talks to
-the dev app and an installed tablar or legacy Gstell (8083) at the same time.
+`cargo dev` is an alias in `.cargo/config.toml`. The browser extension only connects to port
+8083, so quit an installed tablar first.
 
 The dev data folder is never the real one, and `cargo clean` deletes it.
 
 Dependencies are optimized even in dev builds (see `Cargo.toml`), so the debug app is
 responsive, and only our own crates are rebuilt after a change (about a second).
+
+After changing the extension, click its reload button on `chrome://extensions`. It needs no
+build step; Node.js is only used to check the types:
+
+```sh
+cd extension && npm install && npm run check
+```
 
 ### Signing
 
@@ -113,11 +142,10 @@ Everything lives in one data folder, by default `~/Library/Application Support/t
 * `tablar.sqlite` is the database: groups, page titles, visits, favicons.
 * `backups/` holds a daily copy of the database; copies older than 3 days are deleted.
 * `tablar.log` is the log; above 5 MB it is moved to `tablar.log.old` at the next start.
-* `config.yaml` is optional; only these keys are read:
+* `config.yaml` is optional; only this key is read:
 
 ```yaml
-openTabsInNewWindow: false   # the extension opens tabs in a new window
-port: 8083                   # WebSocket port the extension connects to (--port overrides it)
+openTabsInNewWindow: false   # open pages in a new browser window
 ```
 
 ## Using it
@@ -126,8 +154,8 @@ port: 8083                   # WebSocket port the extension connects to (--port 
 * **Shelf**: pages captured on their own (unlabeled single-page groups), for example via
   the extension's context menu.
 * **History**: curated groups, sorted by modification or by last use, or only starred
-  groups. Click a title to rename it. Unlike the legacy app, tablar does not sync starred
-  groups to the browser's bookmarks.
+  groups. Click a title to rename it. Opening several pages of a labelled group puts
+  them into a tab group of the same name.
 * Select pages anywhere, then **group** them, **add selected** to an existing group, open,
   copy or remove them. `⌘F` focuses search, `Esc` clears the selection.
 * Closing the window keeps tablar running for the extension; click the Dock icon to

@@ -11,9 +11,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tablar_core::browser::OpenWindow;
+use tablar_core::browser::{OpenTab, OpenWindow};
 use tablar_core::model::now_ms;
-use tablar_core::protocol::CloseTabRequest;
 use tablar_core::timefmt::{date_string, time_label};
 use tablar_core::{Effects, Group, Tablar, urls};
 
@@ -279,8 +278,12 @@ impl TablarView {
         );
     }
 
-    fn close_tabs(&mut self, requests: Vec<CloseTabRequest>, cx: &mut Context<Self>) {
-        self.command(cx, None, |g| Ok(((), g.close_tabs(requests))));
+    fn close_tabs(&mut self, tabs: Vec<OpenTab>, cx: &mut Context<Self>) {
+        self.command(cx, None, |g| Ok(((), g.close_tabs(tabs))));
+    }
+
+    fn close_pages(&mut self, urls: &[String], cx: &mut Context<Self>) {
+        self.command(cx, None, |g| Ok(((), g.close_pages(urls))));
     }
 
     fn remove_pages(&mut self, pages: Vec<(String, String)>, cx: &mut Context<Self>) {
@@ -679,18 +682,13 @@ impl TablarView {
             .tabs
             .iter()
             .map(|tab| {
-                let close = CloseTabRequest {
-                    url: tab.url.clone(),
-                    window_id: tab.window_id,
-                    tab_id: tab.tab_id,
-                    browser_name: Some(tab.browser_name.clone()),
-                };
+                let close = tab.clone();
                 let title = if tab.title.is_empty() {
                     tab.url.clone()
                 } else {
                     tab.title.clone()
                 };
-                let id = format!("w{ix}-t{}", tab.tab_id.unwrap_or(0));
+                let id = format!("w{ix}-t{}", tab.tab_id);
                 let mut row = Row::new(id.clone(), None, &tab.url, title);
                 // every row here is an open tab: no badge, just a way to close it
                 row.show_url = false;
@@ -707,16 +705,7 @@ impl TablarView {
             })
             .collect();
 
-        let close_all: Vec<CloseTabRequest> = w
-            .tabs
-            .iter()
-            .map(|t| CloseTabRequest {
-                url: t.url.clone(),
-                window_id: t.window_id,
-                tab_id: t.tab_id,
-                browser_name: Some(t.browser_name.clone()),
-            })
-            .collect();
+        let close_all = w.tabs.clone();
         let select_all: Vec<Selected> = w
             .tabs
             .iter()
@@ -1108,22 +1097,13 @@ impl TablarView {
                 .into_any_element(),
         );
         if group.pages.iter().any(|u| g.is_open(u)) {
-            let requests: Vec<CloseTabRequest> = group
-                .pages
-                .iter()
-                .map(|u| CloseTabRequest {
-                    url: u.clone(),
-                    ..Default::default()
-                })
-                .collect();
+            let pages = group.pages.clone();
             buttons.push(
                 Button::new(SharedString::from(format!("close-{id}")))
                     .small()
                     .success()
                     .label(format!("close open tab{}", plural(n)))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.close_tabs(requests.clone(), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
                     .into_any_element(),
             );
         }
@@ -1166,13 +1146,7 @@ impl TablarView {
                     .success()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.close_tabs(
-                            vec![CloseTabRequest {
-                                url: page.clone(),
-                                ..Default::default()
-                            }],
-                            cx,
-                        );
+                        this.close_pages(std::slice::from_ref(&page), cx);
                     }))
             } else {
                 action_button(format!("{}-open", row.id), "open tab", cx).on_click(cx.listener(
