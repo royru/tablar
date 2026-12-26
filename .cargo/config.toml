@@ -1,0 +1,5 @@
+[alias]
+# Run the app on a separate dev data folder (empty at first). Port 8084 is one of
+# the ports the browser extension connects to besides 8083, so the live
+# extension talks to both the dev app and an installed tablar (or the legacy Gstell).
+dev = "run -p tablar -- --data-dir target/dev-data --port 8084"

@@ -1,0 +1,16 @@
+# Rust
+/target/
+
+# macOS
+.DS_Store
+
+# Legacy importer: built and shared separately, not published
+/importer/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# tablar databases hold browsing history; never commit them
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

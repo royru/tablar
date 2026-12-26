@@ -1,0 +1,12 @@
+[package]
+name = "tablar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tablar-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+gpui-kit = "1"
+env_logger = "0.11"
