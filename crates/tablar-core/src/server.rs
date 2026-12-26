@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use log::{debug, info, warn};
+use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tungstenite::http::{StatusCode, header::ORIGIN};
 use tungstenite::{Message, WebSocket};
 
 use crate::protocol::{Inbound, Outbound, parse_inbound};
@@ -106,13 +108,38 @@ pub fn spawn(port: u16) -> Result<(ServerHandle, EventReceiver<ServerEvent>)> {
     Ok((handle, events_rx))
 }
 
+/// Browsers let any website open a WebSocket to localhost, but always send the page's
+/// origin along. Only browser extensions may connect; clients without an origin are
+/// not browsers (local scripts, tests).
+fn origin_allowed(origin: Option<&[u8]>) -> bool {
+    const EXTENSIONS: [&[u8]; 3] = [
+        b"chrome-extension://",
+        b"moz-extension://",
+        b"safari-web-extension://",
+    ];
+    origin.is_none_or(|o| EXTENSIONS.iter().any(|scheme| o.starts_with(scheme)))
+}
+
+#[allow(clippy::result_large_err)] // the signature is given by tungstenite
+fn check_origin(request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    let origin = request.headers().get(ORIGIN);
+    if origin_allowed(origin.map(|o| o.as_bytes())) {
+        debug!("[server] accepted origin {origin:?}");
+        return Ok(response);
+    }
+    warn!("[server] rejected connection from origin {origin:?}");
+    let mut rejection = ErrorResponse::new(None);
+    *rejection.status_mut() = StatusCode::FORBIDDEN;
+    Err(rejection)
+}
+
 fn serve(
     id: ClientId,
     stream: TcpStream,
     handle: ServerHandle,
     events: async_channel::Sender<ServerEvent>,
 ) {
-    let mut ws = match tungstenite::accept(stream) {
+    let mut ws = match tungstenite::accept_hdr(stream, check_origin) {
         Ok(ws) => ws,
         Err(e) => return debug!("[server] handshake failed: {e}"),
     };
@@ -200,14 +227,44 @@ mod tests {
         panic!("no server event within 5s")
     }
 
-    #[test]
-    fn round_trip_with_a_client() {
-        // port 0 is not supported by `spawn`'s contract of a fixed port, so pick a free one
-        let port = TcpListener::bind("127.0.0.1:0")
+    /// port 0 is not supported by `spawn`'s contract of a fixed port, so pick a free one
+    fn free_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
-            .port();
+            .port()
+    }
+
+    #[test]
+    fn only_extensions_may_connect_from_a_browser() {
+        use tungstenite::client::IntoClientRequest;
+
+        let port = free_port();
+        let (_handle, _events) = spawn(port).unwrap();
+        let connect = |origin: &str| {
+            let mut request = format!("ws://127.0.0.1:{port}")
+                .into_client_request()
+                .unwrap();
+            request
+                .headers_mut()
+                .insert(ORIGIN, origin.parse().unwrap());
+            tungstenite::connect(request)
+        };
+
+        assert!(connect("chrome-extension://abcdef").is_ok());
+        assert!(connect("moz-extension://0b1c-2d3e").is_ok());
+        for origin in ["https://example.com", "http://localhost:3000", "null"] {
+            match connect(origin) {
+                Err(tungstenite::Error::Http(r)) => assert_eq!(r.status(), StatusCode::FORBIDDEN),
+                other => panic!("{origin} was not rejected: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn round_trip_with_a_client() {
+        let port = free_port();
         let (handle, events) = spawn(port).unwrap();
 
         let (mut client, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}")).unwrap();

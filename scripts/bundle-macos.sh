@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# Builds target/release/tablar.app (unsigned) from the Rust workspace.
+# Builds and signs target/release/tablar.app from the Rust workspace.
+#
+# CODESIGN_IDENTITY  certificate to sign with, as listed by
+#                    `security find-identity -v -p codesigning`
+#                    (default: "-", an ad-hoc signature for use on this Mac)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cargo build --release -p tablar
-version=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="tablar"))')
+identity=${CODESIGN_IDENTITY:--}
+export MACOSX_DEPLOYMENT_TARGET=26.0
+
+# keep the local home and repo paths out of the binary (\x1f separates the flags)
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home"$'\x1f'"--remap-path-prefix=$PWD=/tablar"
+
+cargo build --release --locked -p tablar
+version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="tablar"))')
 
 app=target/release/tablar.app
 rm -rf "$app"
@@ -24,9 +34,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
-echo "built $app"
+
+# notarization requires the hardened runtime and a secure timestamp
+sign=(codesign --force --options runtime --sign "$identity")
+[[ "$identity" == "-" ]] || sign+=(--timestamp)
+"${sign[@]}" "$app"
+codesign --verify --strict "$app"
+
+echo "built $app ($version, signed with: $identity)"

@@ -6773,7 +6773,7 @@ dependencies = [
 
 [[package]]
 name = "tablar"
-version = "5.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -6784,7 +6784,7 @@ dependencies = [
 
 [[package]]
 name = "tablar-core"
-version = "5.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",

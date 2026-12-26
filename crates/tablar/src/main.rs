@@ -2,6 +2,7 @@
 //! `context-browser-extension`.
 
 mod favicons;
+mod logging;
 mod model;
 mod view;
 
@@ -42,7 +43,7 @@ actions!(tablar, [Quit, FocusSearch, ClearSelection, CloseWindow]);
 
 const USAGE: &str = "usage: tablar [--data-dir <folder>] [--port <websocket port>]
 
-  --data-dir  folder holding tablar.sqlite, config.yaml and backups/
+  --data-dir  folder holding tablar.sqlite, config.yaml, tablar.log and backups/
               (default: ~/Library/Application Support/tablar)
   --port      overrides the port from config.yaml (default 8083)";
 
@@ -104,8 +105,9 @@ fn start(
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let started = parse_args().and_then(|args| start(&args));
+    let args = parse_args();
+    logging::init(args.as_ref().ok().map(|args| args.data_dir.as_path()));
+    let started = args.and_then(|args| start(&args));
 
     let app = gpui_kit::application().with_assets(AppAssets);
     // closing the window keeps tablar running for the extension; the Dock icon reopens it
