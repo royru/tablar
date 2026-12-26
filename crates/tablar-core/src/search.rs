@@ -5,6 +5,7 @@
 //! three times higher than page matches.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::model::Group;
 use crate::shelf::Shelf;
@@ -78,6 +79,50 @@ pub fn search<'a>(
     scored.into_iter().map(|(g, _)| g).collect()
 }
 
+/// How many words of the query a page matches.
+pub fn matched_words(query: &[String], url: &str, title: &str) -> usize {
+    let mut doc = tokenize(url);
+    doc.extend(tokenize(title));
+    query
+        .iter()
+        .filter(|q| doc.iter().any(|d| d.starts_with(q.as_str())))
+        .count()
+}
+
+/// The parts of a text that match the query, as byte ranges in order.
+pub fn match_ranges(query: &[String], text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut rest = 0;
+    while let Some(start) = text[rest..].find(char::is_alphanumeric).map(|i| rest + i) {
+        let end = text[start..]
+            .find(|c: char| !c.is_alphanumeric())
+            .map_or(text.len(), |i| start + i);
+        let word = &text[start..end];
+        let lower = word.to_lowercase();
+        let longest = query
+            .iter()
+            .filter(|q| lower.starts_with(q.as_str()))
+            .map(String::len)
+            .max();
+        if let Some(len) = longest {
+            // lowercase letters can take a different number of bytes
+            let mut matched = 0;
+            let bytes: usize = word
+                .chars()
+                .take_while(|c| {
+                    let before = matched;
+                    matched += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+                    before < len
+                })
+                .map(char::len_utf8)
+                .sum();
+            ranges.push(start..start + bytes);
+        }
+        rest = end;
+    }
+    ranges
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +150,25 @@ mod tests {
             .map(|g| g.id.clone())
             .collect();
         assert_eq!(ids, vec!["label", "pages"]);
+    }
+
+    #[test]
+    fn finds_the_matching_parts_of_a_text() {
+        let parts = |query: &str, text: &str| -> Vec<String> {
+            match_ranges(&tokenize(query), text)
+                .into_iter()
+                .map(|r| text[r].to_owned())
+                .collect()
+        };
+        assert_eq!(parts("gpu rust", "GPUI in Rust, trust me"), ["GPU", "Rust"]);
+        assert_eq!(parts("r rust", "rust"), ["rust"], "the longest match");
+        assert_eq!(parts("zür", "Nach Zürich"), ["Zür"]);
+        assert_eq!(parts("i", "İstanbul"), ["İ"], "lowercase is longer");
+        assert!(parts("", "text").is_empty());
+        assert_eq!(
+            matched_words(&tokenize("gpu docs x"), "https://docs.rs", "GPUI"),
+            2
+        );
     }
 
     #[test]

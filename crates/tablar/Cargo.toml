@@ -10,6 +10,8 @@ anyhow.workspace = true
 log.workspace = true
 gpui-kit = "1"
 env_logger = "0.11"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder"] }
 
 [dev-dependencies]
 gpui-kit = { version = "1", features = ["test-support"] }

@@ -18,7 +18,9 @@ pub mod shelf;
 pub mod store;
 pub mod tablar;
 pub mod timefmt;
+mod undo;
 pub mod urls;
+pub mod window_place;
 
 pub use model::{Favicon, Group, Millis, PageMeta};
 pub use server::{ClientId, Target};

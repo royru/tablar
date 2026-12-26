@@ -1,5 +1,5 @@
 use crate::model::Millis;
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone};
 
 const HOUR: Millis = 60 * 60 * 1000;
 const DAY: Millis = 24 * HOUR;
@@ -27,11 +27,25 @@ pub fn time_label(ts: Millis, now: Millis) -> String {
     }
 }
 
-/// e.g. `Tue Mar 19 2024`, like JS `Date.toDateString()`.
-pub fn date_string(ts: Millis) -> String {
-    match Local.timestamp_millis_opt(ts).single() {
-        Some(dt) => dt.format("%a %b %d %Y").to_string(),
-        None => String::new(),
+/// `today`, `yesterday`, `19 Mar`, or `19 Mar 2024` if it was in another year.
+pub fn date_label(ts: Millis, now: Millis) -> String {
+    let day = |ts| {
+        Local
+            .timestamp_millis_opt(ts)
+            .single()
+            .map(|dt| dt.date_naive())
+    };
+    let (Some(date), Some(today)) = (day(ts), day(now)) else {
+        return String::new();
+    };
+    if date == today {
+        "today".to_owned()
+    } else if Some(date) == today.pred_opt() {
+        "yesterday".to_owned()
+    } else if date.year() == today.year() {
+        date.format("%-d %b").to_string()
+    } else {
+        date.format("%-d %b %Y").to_string()
     }
 }
 
@@ -48,5 +62,21 @@ mod tests {
         // older than 4 weeks: month and year
         let label = time_label(now - 100 * DAY, now);
         assert!(label.ends_with("2023"), "{label}");
+    }
+
+    #[test]
+    fn dates_are_as_short_as_possible() {
+        let at = |y, m, d, h| {
+            Local
+                .with_ymd_and_hms(y, m, d, h, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let now = at(2026, 12, 26, 9);
+        assert_eq!(date_label(at(2026, 12, 26, 1), now), "today");
+        // less than 24 hours ago, but on the day before
+        assert_eq!(date_label(at(2026, 12, 25, 23), now), "yesterday");
+        assert_eq!(date_label(at(2026, 3, 9, 12), now), "9 Mar");
+        assert_eq!(date_label(at(2025, 12, 31, 12), now), "31 Dec 2025");
     }
 }

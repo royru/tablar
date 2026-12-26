@@ -142,6 +142,7 @@ Everything lives in one data folder, by default `~/Library/Application Support/t
 * `tablar.sqlite` is the database: groups, page titles, visits, favicons.
 * `backups/` holds a daily copy of the database; copies older than 3 days are deleted.
 * `tablar.log` is the log; above 5 MB it is moved to `tablar.log.old` at the next start.
+* `window.yaml` remembers where the window was.
 * `config.yaml` is optional; only this key is read:
 
 ```yaml
@@ -155,12 +156,24 @@ openTabsInNewWindow: false   # open pages in a new browser window
 * **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
   section or with the extension's context menu.
 * **History**: curated groups, sorted by modification or by last use, or only starred
-  groups. Click a title to rename it. Opening several pages of a labelled group puts
+  groups. Hover over a group to see its buttons, click its icon to star it and its title to
+  rename it. Drag pages to reorder them or to move them to another group. Opening several pages of a labelled group puts
   them into a tab group of the same name.
-* Select pages anywhere, then **group** them, **add selected** to an existing group, open,
-  copy or remove them. `⌘F` focuses search, `Esc` clears the selection.
-* Closing the window keeps Tablar running for the extension; click the Dock icon to
-  reopen it. `⌘Q` quits.
+* Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
+  an existing group, open, copy or remove them.
+* Closing the window keeps Tablar running for the extension; click the Dock icon or press
+  `⌘0` to reopen it. `⌘Q` quits.
+
+| Shortcut | |
+| --- | --- |
+| `⌘F` | search; `↓` or `↩` goes to the results |
+| `↑` `↓` | move through the pages |
+| `Space`, `⇧↑` `⇧↓` | select a page, or several |
+| `↩`, `⌘↩` | open the page, or its whole group |
+| `⌘G`, `⌘C` | group the selected pages, or copy their addresses |
+| `⌘1` `⌘2` `⌘3` | sort by modification or by usage, or show only starred groups |
+| `⌘Z`, `⇧⌘Z` | undo or redo changes to groups and the shelf, until you quit |
+| `Esc` | cancel naming, clear the selection, then the search |
 
 ## License
 

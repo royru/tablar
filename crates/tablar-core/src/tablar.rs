@@ -13,6 +13,7 @@ use crate::search;
 use crate::server::{ClientId, Target};
 use crate::shelf::Shelf;
 use crate::store::Store;
+use crate::undo::{GroupChange, UndoStack};
 use crate::urls;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +54,15 @@ pub struct Tablar {
     trails: HashMap<(ClientId, i64), Vec<String>>,
     favicons: RefCell<HashMap<String, Option<Arc<Favicon>>>>,
     favicons_in_flight: HashSet<String>,
+    undo: UndoStack,
+    recording: Option<Recording>,
+}
+
+/// The command that is running, for undo.
+struct Recording {
+    what: &'static str,
+    /// the groups that it touched, as they were before
+    touched: Vec<(String, Option<Group>)>,
 }
 
 impl Tablar {
@@ -74,6 +84,8 @@ impl Tablar {
             trails: HashMap::new(),
             favicons: RefCell::default(),
             favicons_in_flight: HashSet::new(),
+            undo: UndoStack::default(),
+            recording: None,
         })
     }
 
@@ -166,6 +178,7 @@ impl Tablar {
     /// Puts each page on the shelf, unless it is there already. The shelf shows the newest
     /// page first, so each page is a bit older than the one before it to keep their order.
     pub fn shelve(&mut self, urls: Vec<String>) -> Result<Effects> {
+        self.record("shelve");
         let now = now_ms();
         for (age, url) in (0..).zip(urls) {
             if !self.is_shelved(&url) {
@@ -179,6 +192,7 @@ impl Tablar {
     }
 
     pub fn create_group(&mut self, label: &str, urls: Vec<String>) -> Result<(String, Effects)> {
+        self.record("new group");
         let group = Group::new(label.trim(), urls);
         let id = group.id.clone();
         self.save(group)?;
@@ -193,6 +207,7 @@ impl Tablar {
         label: &str,
         selection: &[(Option<String>, String)],
     ) -> Result<(String, Effects)> {
+        self.record("new group");
         let (urls, shelved) = self.split_selection(selection, None);
         let (id, _) = self.create_group(label, urls)?;
         self.remove_pages(&shelved)?;
@@ -205,6 +220,7 @@ impl Tablar {
         id: &str,
         selection: &[(Option<String>, String)],
     ) -> Result<Effects> {
+        self.record("add pages");
         let (urls, shelved) = self.split_selection(selection, Some(id));
         self.add_to_group(id, urls)?;
         self.remove_pages(&shelved)?;
@@ -235,6 +251,7 @@ impl Tablar {
 
     /// Adds pages to an existing group (marks it as modified).
     pub fn add_to_group(&mut self, id: &str, urls: Vec<String>) -> Result<Effects> {
+        self.record("add pages");
         let mut group = self.shelf.get(id).cloned().context("group not found")?;
         if group.add_pages(urls) > 0 {
             group.ts_modified = now_ms();
@@ -245,6 +262,7 @@ impl Tablar {
 
     /// Relabeling does not count as a modification.
     pub fn set_label(&mut self, id: &str, label: &str) -> Result<Effects> {
+        self.record("rename group");
         let mut group = self.shelf.get(id).cloned().context("group not found")?;
         group.label = label.trim().to_owned();
         self.save(group)?;
@@ -252,6 +270,11 @@ impl Tablar {
     }
 
     pub fn set_starred(&mut self, id: &str, starred: bool) -> Result<Effects> {
+        self.record(if starred {
+            "star group"
+        } else {
+            "unstar group"
+        });
         let mut group = self.shelf.get(id).cloned().context("group not found")?;
         group.is_starred = starred;
         self.save(group)?;
@@ -260,6 +283,7 @@ impl Tablar {
 
     /// Removes pages from groups; groups that become empty are deleted.
     pub fn remove_pages(&mut self, pages: &[(String, String)]) -> Result<Effects> {
+        self.record("remove pages");
         for (group_id, url) in pages {
             let Some(mut group) = self.shelf.get(group_id).cloned() else {
                 continue;
@@ -274,9 +298,122 @@ impl Tablar {
         Ok(Effects::default())
     }
 
+    /// Puts a page into a group before another page, or at the end. It leaves the group
+    /// that it comes from, if any. Reordering a group does not count as a modification.
+    pub fn move_page(
+        &mut self,
+        from: Option<&str>,
+        url: &str,
+        to: &str,
+        before: Option<&str>,
+    ) -> Result<Effects> {
+        self.record("move page");
+        if before == Some(url) {
+            return Ok(Effects::default());
+        }
+        let mut group = self.shelf.get(to).cloned().context("group not found")?;
+        group.pages.retain(|u| u != url);
+        let at = before
+            .and_then(|before| group.pages.iter().position(|u| u == before))
+            .unwrap_or(group.pages.len());
+        group.pages.insert(at, url.to_owned());
+        if from != Some(to) {
+            group.ts_modified = now_ms();
+        }
+        self.save(group)?;
+        if let Some(from) = from.filter(|from| *from != to) {
+            self.remove_pages(&[(from.to_owned(), url.to_owned())])?;
+        }
+        Ok(Effects::default())
+    }
+
     pub fn remove_group(&mut self, id: &str) -> Result<Effects> {
+        self.record("remove group");
         self.delete(id)?;
         Ok(Effects::default())
+    }
+
+    // ---- undo ----------------------------------------------------------
+
+    /// Starts a change, unless the command is a part of another one.
+    fn record(&mut self, what: &'static str) {
+        self.recording.get_or_insert(Recording {
+            what,
+            touched: Vec::new(),
+        });
+    }
+
+    /// Makes everything since the last call one step for [`Self::undo`]. Call it after
+    /// each command, also if it failed, because it may have changed something by then.
+    pub fn finish_change(&mut self) {
+        let Some(Recording { what, touched }) = self.recording.take() else {
+            return;
+        };
+        let groups: Vec<GroupChange> = touched
+            .into_iter()
+            .map(|(id, before)| GroupChange {
+                after: self.shelf.get(&id).cloned(),
+                id,
+                before,
+            })
+            .filter(|change| change.before != change.after)
+            .collect();
+        if !groups.is_empty() {
+            self.undo.push(what, groups);
+        }
+    }
+
+    /// Identifies the change that `undo` would take back.
+    pub fn last_change(&self) -> Option<u64> {
+        self.undo.undo.last().map(|change| change.id)
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.undo.redo.is_empty()
+    }
+
+    /// Takes back the last change. Returns what it was, or `None` if there is none.
+    pub fn undo(&mut self) -> Result<Option<&'static str>> {
+        self.finish_change();
+        let Some(change) = self.undo.undo.pop() else {
+            return Ok(None);
+        };
+        let result = change
+            .groups
+            .iter()
+            .try_for_each(|g| self.restore(&g.id, g.before.as_ref()));
+        let what = change.what;
+        // after an error the user can try again
+        match result {
+            Ok(()) => self.undo.redo.push(change),
+            Err(_) => self.undo.undo.push(change),
+        }
+        result.map(|()| Some(what))
+    }
+
+    /// Repeats the last change that was taken back.
+    pub fn redo(&mut self) -> Result<Option<&'static str>> {
+        self.finish_change();
+        let Some(change) = self.undo.redo.pop() else {
+            return Ok(None);
+        };
+        let result = change
+            .groups
+            .iter()
+            .try_for_each(|g| self.restore(&g.id, g.after.as_ref()));
+        let what = change.what;
+        match result {
+            Ok(()) => self.undo.undo.push(change),
+            Err(_) => self.undo.redo.push(change),
+        }
+        result.map(|()| Some(what))
+    }
+
+    fn restore(&mut self, id: &str, group: Option<&Group>) -> Result<()> {
+        match group {
+            Some(group) => self.save(group.clone()),
+            None => self.delete(id),
+        }
     }
 
     // ---- browser commands ----------------------------------------------
@@ -428,7 +565,17 @@ impl Tablar {
         self.trails.insert((client, tab), trail);
     }
 
+    /// Remembers a group as it is before the running command changes it.
+    fn touch(&mut self, id: &str) {
+        if let Some(Recording { touched, .. }) = &mut self.recording
+            && !touched.iter().any(|(touched, _)| touched == id)
+        {
+            touched.push((id.to_owned(), self.shelf.get(id).cloned()));
+        }
+    }
+
     fn save(&mut self, group: Group) -> Result<()> {
+        self.touch(&group.id);
         // remember titles of pages curated straight from open tabs, which may never have been focused
         for url in &group.pages {
             let known = self
@@ -446,6 +593,7 @@ impl Tablar {
     }
 
     fn delete(&mut self, id: &str) -> Result<()> {
+        self.touch(id);
         self.store.writer().delete_group(id)?;
         self.shelf.remove(id);
         Ok(())
@@ -739,6 +887,109 @@ mod tests {
             vec!["k1", "k2", "o"]
         );
         assert!(tablar.group(&other).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn moves_pages_within_and_between_groups() -> Result<()> {
+        let mut tablar = tablar();
+        let urls = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let (a, _) = tablar.create_group("a", urls("1 2 3"))?;
+        let (b, _) = tablar.create_group("b", urls("4"))?;
+        let modified = tablar.group(&a).unwrap().ts_modified;
+
+        tablar.move_page(Some(&a), "3", &a, Some("1"))?;
+        assert_eq!(tablar.group(&a).unwrap().pages, urls("3 1 2"));
+        tablar.move_page(Some(&a), "3", &a, None)?;
+        tablar.move_page(Some(&a), "1", &a, Some("1"))?;
+        assert_eq!(tablar.group(&a).unwrap().pages, urls("1 2 3"));
+        assert_eq!(tablar.group(&a).unwrap().ts_modified, modified);
+
+        tablar.move_page(Some(&a), "2", &b, Some("4"))?;
+        assert_eq!(tablar.group(&a).unwrap().pages, urls("1 3"));
+        assert_eq!(tablar.group(&b).unwrap().pages, urls("2 4"));
+
+        // an open tab is copied, and the last page takes its group with it
+        tablar.move_page(None, "5", &a, None)?;
+        tablar.move_page(Some(&b), "4", &a, None)?;
+        tablar.move_page(Some(&b), "2", &a, None)?;
+        assert_eq!(tablar.group(&a).unwrap().pages, urls("1 3 5 4 2"));
+        assert!(tablar.group(&b).is_none());
+        assert_eq!(tablar.store().load_groups()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn every_change_can_be_undone_and_redone() -> Result<()> {
+        type Command<'a> = (&'a str, Box<dyn Fn(&mut Tablar) -> Result<Effects> + 'a>);
+        let mut tablar = tablar();
+        let (a, _) = tablar.create_group("a", vec!["1".into(), "2".into(), "3".into()])?;
+        let (b, _) = tablar.create_group("b", vec!["4".into()])?;
+        let (shelved, _) = tablar.create_group("", vec!["s".into()])?;
+        tablar.finish_change();
+        let selection = [(Some(shelved), "s".to_owned()), (None, "tab".to_owned())];
+
+        // in this order: each command works on what the ones before it left
+        let commands: Vec<Command> = vec![
+            (
+                "shelve",
+                Box::new(|t| t.shelve(vec!["x".into(), "y".into()])),
+            ),
+            ("rename group", Box::new(|t| t.set_label(&a, "new"))),
+            ("star group", Box::new(|t| t.set_starred(&a, true))),
+            ("unstar group", Box::new(|t| t.set_starred(&a, false))),
+            (
+                "move page",
+                Box::new(|t| t.move_page(Some(&a), "3", &a, Some("1"))),
+            ),
+            (
+                "move page",
+                Box::new(|t| t.move_page(Some(&b), "4", &a, None)),
+            ),
+            (
+                "new group",
+                Box::new(|t| Ok(t.create_group_from("c", &selection)?.1)),
+            ),
+            (
+                "add pages",
+                Box::new(|t| t.add_selection_to_group(&a, &selection)),
+            ),
+            (
+                "remove pages",
+                Box::new(|t| t.remove_pages(&[(a.clone(), "1".into())])),
+            ),
+            ("remove group", Box::new(|t| t.remove_group(&a))),
+        ];
+        let state = |t: &Tablar| -> Result<Vec<Group>> {
+            let groups: Vec<Group> = t.groups().into_iter().cloned().collect();
+            let mut stored = t.store().load_groups()?;
+            stored.sort_by(|a, b| (b.ts_modified, &a.id).cmp(&(a.ts_modified, &b.id)));
+            assert_eq!(groups, stored, "the database has the same");
+            Ok(groups)
+        };
+        let mut states = vec![state(&tablar)?];
+        for (_, command) in &commands {
+            command(&mut tablar)?;
+            tablar.finish_change();
+            states.push(state(&tablar)?);
+        }
+        for (i, (what, _)) in commands.iter().enumerate().rev() {
+            assert_eq!(tablar.undo()?, Some(*what));
+            assert_eq!(state(&tablar)?, states[i], "undo {what}");
+        }
+        for (i, (what, _)) in commands.iter().enumerate() {
+            assert_eq!(tablar.redo()?, Some(*what));
+            assert_eq!(state(&tablar)?, states[i + 1], "redo {what}");
+        }
+        assert_eq!(tablar.redo()?, None);
+
+        // a new change ends redoing, a command without effect does not
+        tablar.undo()?;
+        tablar.shelve(vec!["x".into()])?;
+        assert_eq!(tablar.redo()?, Some("remove group"));
+        tablar.undo()?;
+        tablar.shelve(vec!["z".into()])?;
+        assert_eq!(tablar.redo()?, None);
         Ok(())
     }
 

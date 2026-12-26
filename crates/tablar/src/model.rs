@@ -75,7 +75,9 @@ impl AppModel {
         cx: &mut Context<Self>,
         command: impl FnOnce(&mut Tablar) -> anyhow::Result<(R, Effects)>,
     ) -> Option<R> {
-        match command(&mut self.tablar) {
+        let result = command(&mut self.tablar);
+        self.tablar.finish_change();
+        match result {
             Ok((result, effects)) => {
                 self.run(effects, cx);
                 cx.notify();

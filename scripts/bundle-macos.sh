@@ -36,6 +36,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>$(sed -n 's/^Copyright (c)/©/p' LICENSE). MIT License.</string>
 </dict>
 </plist>
 PLIST
