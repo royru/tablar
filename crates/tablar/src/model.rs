@@ -94,12 +94,12 @@ impl AppModel {
         match event {
             ServerEvent::Connected(_) => {}
             ServerEvent::Message(client, msg) => {
-                self.apply(cx, |g| Ok(((), g.handle_message(client, msg)?)));
+                self.apply(cx, |tablar| Ok(((), tablar.handle_message(client, msg)?)));
             }
             ServerEvent::Disconnected(client) => {
-                self.apply(cx, |g| {
+                self.apply(cx, |tablar| {
                     Ok(((), {
-                        g.handle_disconnected(client)?;
+                        tablar.handle_disconnected(client)?;
                         Effects::default()
                     }))
                 });

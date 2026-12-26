@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/tablar-core", "crates/tablar"]
-# the legacy importer is a separate, uncommitted project
+# the importer is a separate, uncommitted project
 exclude = ["importer"]
 
 [workspace.package]

@@ -1,8 +1,8 @@
-//! Small in-memory scorer replacing the legacy Lyra index.
+//! Small in-memory search.
 //!
 //! A query matches page titles, page URLs and group labels token by token.
 //! Exact token matches score 1, prefix matches 0.5. Label matches are weighted
-//! three times higher than page matches, as in the legacy implementation.
+//! three times higher than page matches.
 
 use std::collections::HashMap;
 

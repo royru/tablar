@@ -13,11 +13,6 @@ pub fn default_data_dir() -> PathBuf {
     home().join("Library/Application Support/tablar")
 }
 
-/// Where the legacy Electron app (Gstell) kept its nedb files.
-pub fn legacy_data_dir() -> PathBuf {
-    home().join("Library/Application Support/Gstell/data")
-}
-
 /// The database inside a data folder.
 pub fn db_path(data_dir: &Path) -> PathBuf {
     data_dir.join("tablar.sqlite")
@@ -26,8 +21,7 @@ pub fn db_path(data_dir: &Path) -> PathBuf {
 /// The WebSocket port; it is also hardcoded in `extension/src/connection.js`.
 pub const PORT: u16 = 8083;
 
-/// The subset of the legacy `config.yaml` that still applies. Unknown keys
-/// (appMode, studyMode, globalShortcut, ...) are ignored.
+/// The contents of `config.yaml`. Unknown keys are ignored.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -51,8 +45,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_legacy_config() {
-        let yaml = "globalShortcut: Cmd+Enter\nappMode: gstell\nopenTabsInNewWindow: true\n";
+    fn ignores_unknown_keys() {
+        let yaml = "something: else\nopenTabsInNewWindow: true\n";
         let c: Config = serde_yaml::from_str(yaml).unwrap();
         assert_eq!(
             c,

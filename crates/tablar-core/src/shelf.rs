@@ -22,14 +22,6 @@ impl Shelf {
         self.groups.get(id)
     }
 
-    pub fn len(&self) -> usize {
-        self.groups.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Group> {
         self.groups.values()
     }
@@ -51,10 +43,6 @@ impl Shelf {
             .into_iter()
             .flatten()
             .filter_map(|id| self.groups.get(id))
-    }
-
-    pub fn contains_url(&self, url: &str) -> bool {
-        self.by_url.contains_key(url)
     }
 
     pub fn upsert(&mut self, group: Group) {
@@ -110,13 +98,13 @@ mod tests {
         assert_eq!(shelf.sorted()[0].id, "b");
 
         shelf.upsert(group("a", 3, &["u3"]));
-        assert!(!shelf.contains_url("u1"));
+        assert!(!shelf.by_url.contains_key("u1"));
         assert_eq!(shelf.groups_for_url("u2").count(), 1);
-        assert!(shelf.contains_url("u3"));
+        assert!(shelf.by_url.contains_key("u3"));
         assert_eq!(shelf.sorted()[0].id, "a");
 
         shelf.remove("b");
-        assert!(!shelf.contains_url("u2"));
-        assert_eq!(shelf.len(), 1);
+        assert!(!shelf.by_url.contains_key("u2"));
+        assert_eq!(shelf.groups.len(), 1);
     }
 }

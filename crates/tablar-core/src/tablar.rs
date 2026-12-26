@@ -45,7 +45,7 @@ pub struct Tablar {
     shelf: Shelf,
     pages: HashMap<String, PageMeta>,
     browser: BrowserState,
-    /// url -> search queries that led to it (in memory only, as before)
+    /// url -> search queries that led to it (in memory only)
     queries: HashMap<String, Vec<String>>,
     /// visit starts of pages currently being looked at
     open_visits: HashMap<String, Millis>,
@@ -145,6 +145,10 @@ impl Tablar {
         self.browser.is_open(url)
     }
 
+    pub fn is_shelved(&self, url: &str) -> bool {
+        self.shelf.groups_for_url(url).any(|g| !g.is_structured())
+    }
+
     pub fn open_windows(&self) -> Vec<OpenWindow> {
         self.browser.windows()
     }
@@ -158,6 +162,21 @@ impl Tablar {
     }
 
     // ---- shelf commands ------------------------------------------------
+
+    /// Puts each page on the shelf, unless it is there already. The shelf shows the newest
+    /// page first, so each page is a bit older than the one before it to keep their order.
+    pub fn shelve(&mut self, urls: Vec<String>) -> Result<Effects> {
+        let now = now_ms();
+        for (age, url) in (0..).zip(urls) {
+            if !self.is_shelved(&url) {
+                let mut group = Group::new("", vec![url]);
+                group.ts_saved = now - age;
+                group.ts_modified = now - age;
+                self.save(group)?;
+            }
+        }
+        Ok(Effects::default())
+    }
 
     pub fn create_group(&mut self, label: &str, urls: Vec<String>) -> Result<(String, Effects)> {
         let group = Group::new(label.trim(), urls);
@@ -335,15 +354,7 @@ impl Tablar {
                 follows_link,
             } => self.follow(client, tab_id, opener_tab_id, url, follows_link),
             Inbound::Select { urls } => effects.select_pages = urls,
-            Inbound::Shelve { urls } => {
-                for url in urls {
-                    // don't pile up duplicates of a page that is already shelved
-                    if self.shelf.groups_for_url(&url).any(|g| !g.is_structured()) {
-                        continue;
-                    }
-                    self.save(Group::new("", vec![url]))?;
-                }
-            }
+            Inbound::Shelve { urls } => effects = self.shelve(urls)?,
             Inbound::Ping => {}
         }
         Ok(effects)
@@ -542,44 +553,54 @@ mod tests {
 
     #[test]
     fn group_lifecycle_is_persisted() -> Result<()> {
-        let mut g = tablar();
-        let (id, _) = g.create_group(
+        let mut tablar = tablar();
+        let (id, _) = tablar.create_group(
             " research ",
             vec!["https://a.com".into(), "https://b.com".into()],
         )?;
-        g.set_starred(&id, true)?;
-        g.add_to_group(&id, vec!["https://c.com".into(), "https://a.com".into()])?;
-        assert_eq!(g.group(&id).unwrap().label, "research");
-        assert_eq!(g.group(&id).unwrap().pages.len(), 3);
+        tablar.set_starred(&id, true)?;
+        tablar.add_to_group(&id, vec!["https://c.com".into(), "https://a.com".into()])?;
+        assert_eq!(tablar.group(&id).unwrap().label, "research");
+        assert_eq!(tablar.group(&id).unwrap().pages.len(), 3);
 
         // reload from the same store
         let reloaded = Tablar::open(
-            std::mem::replace(&mut g.store, Store::open_in_memory()?),
+            std::mem::replace(&mut tablar.store, Store::open_in_memory()?),
             Config::default(),
         )?;
-        assert_eq!(reloaded.group(&id), g.group(&id));
+        assert_eq!(reloaded.group(&id), tablar.group(&id));
 
-        g.remove_pages(&[(id.clone(), "https://a.com".into())])?;
+        tablar.remove_pages(&[(id.clone(), "https://a.com".into())])?;
         assert_eq!(
-            g.group(&id).unwrap().pages,
+            tablar.group(&id).unwrap().pages,
             vec!["https://b.com", "https://c.com"]
         );
-        g.remove_pages(&[
+        tablar.remove_pages(&[
             (id.clone(), "https://b.com".into()),
             (id.clone(), "https://c.com".into()),
         ])?;
-        assert!(g.group(&id).is_none(), "empty groups are deleted");
+        assert!(tablar.group(&id).is_none(), "empty groups are deleted");
+        Ok(())
+    }
+
+    #[test]
+    fn shelving_several_pages_keeps_their_order() -> Result<()> {
+        let mut tablar = tablar();
+        let urls: Vec<String> = (0..20).map(|i| format!("https://a.com/{i}")).collect();
+        tablar.shelve(urls.clone())?;
+        let shelved: Vec<&String> = tablar.groups().iter().map(|g| &g.pages[0]).collect();
+        assert_eq!(shelved, urls.iter().collect::<Vec<_>>());
         Ok(())
     }
 
     #[test]
     fn opening_a_group_passes_its_label() -> Result<()> {
-        let mut g = tablar();
+        let mut tablar = tablar();
         let urls = |list: &[&str]| list.iter().map(|u| u.to_string()).collect::<Vec<_>>();
-        g.create_group("everything", urls(&["a", "b", "c"]))?;
-        g.create_group("trip", urls(&["a", "b"]))?;
-        g.create_group("", urls(&["c", "d"]))?;
-        let label = |list: &[&str]| match g.open_pages(urls(list)).send.remove(0).1 {
+        tablar.create_group("everything", urls(&["a", "b", "c"]))?;
+        tablar.create_group("trip", urls(&["a", "b"]))?;
+        tablar.create_group("", urls(&["c", "d"]))?;
+        let label = |list: &[&str]| match tablar.open_pages(urls(list)).send.remove(0).1 {
             Outbound::OpenTabs { label, .. } => label,
             other => panic!("{other:?}"),
         };
@@ -593,12 +614,12 @@ mod tests {
 
     #[test]
     fn closing_pages_finds_their_tabs_in_every_browser() -> Result<()> {
-        let mut g = tablar();
-        g.handle_message(
+        let mut tablar = tablar();
+        tablar.handle_message(
             1,
             browser(true, vec![tab(1, "a", true), tab(2, "b", false)]),
         )?;
-        g.handle_message(
+        tablar.handle_message(
             2,
             browser(false, vec![tab(1, "c", true), tab(5, "a", false)]),
         )?;
@@ -609,20 +630,21 @@ mod tests {
             }],
         };
         assert_eq!(
-            g.close_pages(&["a".into(), "not open".into()]).send,
+            tablar.close_pages(&["a".into(), "not open".into()]).send,
             vec![
                 (Target::Client(1), close(1, "a")),
                 (Target::Client(2), close(5, "a"))
             ]
         );
-        assert!(g.close_pages(&["not open".into()]).send.is_empty());
+        assert!(tablar.close_pages(&["not open".into()]).send.is_empty());
         Ok(())
     }
 
     #[test]
     fn extension_connect_tracks_tabs_visits_and_favicons() -> Result<()> {
-        let mut g = tablar();
-        let effects = g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
+        let mut tablar = tablar();
+        let effects =
+            tablar.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
         assert!(effects.send.is_empty());
         assert_eq!(
             effects.fetch_favicons,
@@ -631,19 +653,20 @@ mod tests {
                 favicon_url: "https://a.com/favicon.ico".into()
             }]
         );
-        assert!(g.is_open("https://a.com"));
+        assert!(tablar.is_open("https://a.com"));
 
         // no duplicate fetch while in flight
-        let effects = g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
+        let effects =
+            tablar.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
         assert!(effects.fetch_favicons.is_empty());
-        assert_eq!(g.title("https://a.com"), "title of https://a.com");
-        assert!(g.last_visit("https://a.com").is_some());
+        assert_eq!(tablar.title("https://a.com"), "title of https://a.com");
+        assert!(tablar.last_visit("https://a.com").is_some());
 
         let req = FaviconRequest {
             host: "a.com".into(),
             favicon_url: "https://a.com/favicon.ico".into(),
         };
-        g.favicon_fetched(
+        tablar.favicon_fetched(
             &req,
             Ok(Favicon {
                 favicon_url: req.favicon_url.clone(),
@@ -651,35 +674,35 @@ mod tests {
                 data: vec![1],
             }),
         )?;
-        assert!(g.favicon("https://a.com/page").is_some());
+        assert!(tablar.favicon("https://a.com/page").is_some());
 
-        g.handle_disconnected(1)?;
-        assert!(!g.is_connected());
-        assert!(g.store().load_pages()?[0].1.last_visit.is_some());
+        tablar.handle_disconnected(1)?;
+        assert!(!tablar.is_connected());
+        assert!(tablar.store().load_pages()?[0].1.last_visit.is_some());
         Ok(())
     }
 
     #[test]
     fn shelving_and_selecting_pages() -> Result<()> {
-        let mut g = tablar();
+        let mut tablar = tablar();
         let urls = vec!["u".to_string()];
-        g.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
-        g.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
-        assert_eq!(g.groups().len(), 1, "same page is not shelved twice");
+        tablar.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
+        tablar.handle_message(1, Inbound::Shelve { urls: urls.clone() })?;
+        assert_eq!(tablar.groups().len(), 1, "same page is not shelved twice");
 
-        let effects = g.handle_message(1, Inbound::Select { urls })?;
+        let effects = tablar.handle_message(1, Inbound::Select { urls })?;
         assert_eq!(effects.select_pages, vec!["u"]);
         Ok(())
     }
 
     #[test]
     fn grouping_a_selection_moves_shelved_pages_and_copies_the_rest() -> Result<()> {
-        let mut g = tablar();
-        let (shelved, _) = g.create_group("", vec!["s".into()])?;
-        let (structured, _) = g.create_group("keep", vec!["k1".into(), "k2".into()])?;
+        let mut tablar = tablar();
+        let (shelved, _) = tablar.create_group("", vec!["s".into()])?;
+        let (structured, _) = tablar.create_group("keep", vec!["k1".into(), "k2".into()])?;
         // an open tab that was never focused: its title comes from the tab
-        g.handle_message(1, browser(false, vec![tab(1, "t", false)]))?;
-        assert_eq!(g.title("t"), "title of t");
+        tablar.handle_message(1, browser(false, vec![tab(1, "t", false)]))?;
+        assert_eq!(tablar.title("t"), "title of t");
 
         let selection = vec![
             (Some(shelved.clone()), "s".to_string()),
@@ -687,39 +710,43 @@ mod tests {
             (None, "t".to_string()),
             (None, "s".to_string()),
         ];
-        let (id, _) = g.create_group_from("new", &selection)?;
-        assert_eq!(g.group(&id).unwrap().pages, vec!["s", "k1", "t"]);
-        assert!(g.group(&shelved).is_none(), "the shelved page moved");
+        let (id, _) = tablar.create_group_from("new", &selection)?;
+        assert_eq!(tablar.group(&id).unwrap().pages, vec!["s", "k1", "t"]);
+        assert!(tablar.group(&shelved).is_none(), "the shelved page moved");
         assert_eq!(
-            g.group(&structured).unwrap().pages.len(),
+            tablar.group(&structured).unwrap().pages.len(),
             2,
             "structured groups keep their pages"
         );
         assert!(
-            g.store()
+            tablar
+                .store()
                 .load_pages()?
                 .iter()
                 .any(|(u, p)| u == "t" && p.title == "title of t")
         );
 
-        let (other, _) = g.create_group("", vec!["o".into()])?;
-        g.add_selection_to_group(
+        let (other, _) = tablar.create_group("", vec!["o".into()])?;
+        tablar.add_selection_to_group(
             &structured,
             &[
                 (Some(other.clone()), "o".into()),
                 (Some(structured.clone()), "k1".into()),
             ],
         )?;
-        assert_eq!(g.group(&structured).unwrap().pages, vec!["k1", "k2", "o"]);
-        assert!(g.group(&other).is_none());
+        assert_eq!(
+            tablar.group(&structured).unwrap().pages,
+            vec!["k1", "k2", "o"]
+        );
+        assert!(tablar.group(&other).is_none());
         Ok(())
     }
 
     #[test]
     fn searches_propose_labels() -> Result<()> {
-        let mut g = tablar();
+        let mut tablar = tablar();
         let mut go = |tab_id, opener_tab_id, url: &str, follows_link| {
-            g.handle_message(
+            tablar.handle_message(
                 1,
                 Inbound::Navigation {
                     tab_id,
@@ -742,22 +769,25 @@ mod tests {
         go(1, None, "https://example.com/next", true)?;
 
         for url in ["https://zed.dev/docs", "https://zed.dev/blog"] {
-            assert_eq!(g.propose_label(&[url.into()]), "gpui text input");
+            assert_eq!(tablar.propose_label(&[url.into()]), "gpui text input");
         }
         for url in ["https://example.com", "https://example.com/next"] {
-            assert_eq!(g.propose_label(&[url.into()]), "");
+            assert_eq!(tablar.propose_label(&[url.into()]), "");
         }
         Ok(())
     }
 
     #[test]
     fn a_title_that_arrives_late_is_saved() -> Result<()> {
-        let mut g = tablar();
+        let mut tablar = tablar();
         let mut loading = tab(1, "https://a.com", true);
         loading.title = String::new();
-        g.handle_message(1, browser(true, vec![loading]))?;
-        g.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
-        assert_eq!(g.store().load_pages()?[0].1.title, "title of https://a.com");
+        tablar.handle_message(1, browser(true, vec![loading]))?;
+        tablar.handle_message(1, browser(true, vec![tab(1, "https://a.com", true)]))?;
+        assert_eq!(
+            tablar.store().load_pages()?[0].1.title,
+            "title of https://a.com"
+        );
         Ok(())
     }
 }

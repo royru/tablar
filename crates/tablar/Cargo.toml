@@ -10,3 +10,6 @@ anyhow.workspace = true
 log.workspace = true
 gpui-kit = "1"
 env_logger = "0.11"
+
+[dev-dependencies]
+gpui-kit = { version = "1", features = ["test-support"] }

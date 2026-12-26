@@ -1,5 +1,5 @@
 //! tablar: capture and curate web pages, together with the
-//! `context-browser-extension`.
+//! browser extension in `extension/`.
 
 mod favicons;
 mod logging;
@@ -161,7 +161,8 @@ fn window_options(width: f32, height: f32, cx: &App) -> WindowOptions {
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some("tablar".into()),
+            // the menu bar and the Dock already say which app this is
+            title: None,
             ..Default::default()
         }),
         window_min_size: Some(size(px(480.), px(400.))),

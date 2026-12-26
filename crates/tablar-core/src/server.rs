@@ -67,10 +67,6 @@ impl ServerHandle {
             let _ = client.send(text);
         }
     }
-
-    pub fn client_count(&self) -> usize {
-        self.registry.lock().unwrap().clients.len()
-    }
 }
 
 /// Binds synchronously (so "port in use" surfaces immediately), then serves
@@ -309,7 +305,7 @@ mod tests {
                 _ => continue,
             }
         }
-        assert_eq!(handle.client_count(), 0);
+        assert!(handle.registry.lock().unwrap().clients.is_empty());
     }
 
     #[test]

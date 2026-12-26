@@ -146,7 +146,6 @@ mod tests {
             Inbound::Select { urls: vec![] }
         );
         assert_eq!(parse(json!({"type": "ping"})).unwrap(), Inbound::Ping);
-        // the old Gstell extension
         assert!(parse(json!({"endpoint": "event", "data": {}})).is_err());
     }
 

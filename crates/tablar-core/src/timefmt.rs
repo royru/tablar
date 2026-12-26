@@ -4,7 +4,7 @@ use chrono::{Local, TimeZone};
 const HOUR: Millis = 60 * 60 * 1000;
 const DAY: Millis = 24 * HOUR;
 
-/// Coarse "how long ago" bucket, ported from the legacy `getTimeLabel`.
+/// Coarse "how long ago" bucket.
 pub fn time_label(ts: Millis, now: Millis) -> String {
     let windows = [
         ("last hour", HOUR),

@@ -166,12 +166,6 @@ impl Store {
             .optional()?)
     }
 
-    pub fn count_groups(&self) -> Result<usize> {
-        Ok(self
-            .conn
-            .query_row("SELECT COUNT(*) FROM groups", [], |r| r.get(0))?)
-    }
-
     /// Writes a consistent copy of the database to `dir/tablar-<ts>.sqlite`
     /// and deletes backups older than `keep_days`.
     pub fn backup(&self, dir: &Path, keep_days: i64) -> Result<PathBuf> {
@@ -326,7 +320,7 @@ mod tests {
             .writer()
             .save_group(&Group::new("x", vec!["u".into()]))?;
         let backup = store.backup(&dir.path().join("backups"), 3)?;
-        assert_eq!(Store::open(&backup)?.count_groups()?, 1);
+        assert_eq!(Store::open(&backup)?.load_groups()?.len(), 1);
         Ok(())
     }
 }

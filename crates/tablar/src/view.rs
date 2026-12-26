@@ -2,13 +2,15 @@
 //! expanded, which title is being edited) and renders from [`AppModel`].
 //! All data changes go through [`AppModel::apply`].
 
+use std::cell::Cell;
 use std::collections::HashSet;
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::IconNamed;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::browser::{OpenTab, OpenWindow};
@@ -63,7 +65,7 @@ pub struct TablarView {
     history_limit: usize,
     editing_group: Option<String>,
     favicons: FaviconCache,
-    scroll: ScrollHandle,
+    shelf_scroll: NestedScroll,
     _debounce: Task<()>,
     _message_timer: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -98,7 +100,7 @@ impl TablarView {
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     let value = input.read(cx).value().to_string();
-                    // debounce like the legacy search bar
+                    // wait until the user stops typing
                     this._debounce = cx.spawn(async move |this, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(200))
@@ -147,7 +149,7 @@ impl TablarView {
             history_limit: HISTORY_PAGE,
             editing_group: None,
             favicons: FaviconCache::default(),
-            scroll: ScrollHandle::new(),
+            shelf_scroll: NestedScroll::default(),
             _debounce: Task::ready(()),
             _message_timer: Task::ready(()),
             _subscriptions: subscriptions,
@@ -274,16 +276,20 @@ impl TablarView {
         self.command(
             cx,
             Some(format!("Opened {n} web page{} in browser.", plural(n))),
-            |g| Ok(((), g.open_pages(urls))),
+            |tablar| Ok(((), tablar.open_pages(urls))),
         );
     }
 
+    fn shelve(&mut self, url: String, cx: &mut Context<Self>) {
+        self.command(cx, None, |tablar| Ok(((), tablar.shelve(vec![url])?)));
+    }
+
     fn close_tabs(&mut self, tabs: Vec<OpenTab>, cx: &mut Context<Self>) {
-        self.command(cx, None, |g| Ok(((), g.close_tabs(tabs))));
+        self.command(cx, None, |tablar| Ok(((), tablar.close_tabs(tabs))));
     }
 
     fn close_pages(&mut self, urls: &[String], cx: &mut Context<Self>) {
-        self.command(cx, None, |g| Ok(((), g.close_pages(urls))));
+        self.command(cx, None, |tablar| Ok(((), tablar.close_pages(urls))));
     }
 
     fn remove_pages(&mut self, pages: Vec<(String, String)>, cx: &mut Context<Self>) {
@@ -291,7 +297,7 @@ impl TablarView {
         self.command(
             cx,
             Some(format!("Removed {n} web page{}.", plural(n))),
-            |g| Ok(((), g.remove_pages(&pages)?)),
+            |tablar| Ok(((), tablar.remove_pages(&pages)?)),
         );
     }
 
@@ -335,28 +341,30 @@ impl TablarView {
             return;
         }
         let selection = self.selection_pairs();
-        self.command(cx, Some("Created a new group.".into()), |g| {
-            Ok(((), g.create_group_from(&label, &selection)?.1))
+        self.command(cx, Some("Created a new group.".into()), |tablar| {
+            Ok(((), tablar.create_group_from(&label, &selection)?.1))
         });
     }
 
-    /// The legacy "add selected" (see [`Tablar::add_selection_to_group`]).
+    /// See [`Tablar::add_selection_to_group`].
     fn add_selected_to(&mut self, group_id: String, cx: &mut Context<Self>) {
         let selection = self.selection_pairs();
-        self.command(cx, Some("Added pages to the group.".into()), |g| {
-            Ok(((), g.add_selection_to_group(&group_id, &selection)?))
+        self.command(cx, Some("Added pages to the group.".into()), |tablar| {
+            Ok(((), tablar.add_selection_to_group(&group_id, &selection)?))
         });
     }
 
     fn set_starred(&mut self, group_id: String, starred: bool, cx: &mut Context<Self>) {
-        self.command(cx, None, |g| Ok(((), g.set_starred(&group_id, starred)?)));
+        self.command(cx, None, |tablar| {
+            Ok(((), tablar.set_starred(&group_id, starred)?))
+        });
     }
 
     fn remove_group(&mut self, group_id: String, cx: &mut Context<Self>) {
         self.selection
             .retain(|s| s.group_id.as_deref() != Some(group_id.as_str()));
-        self.command(cx, Some("Removed the group.".into()), |g| {
-            Ok(((), g.remove_group(&group_id)?))
+        self.command(cx, Some("Removed the group.".into()), |tablar| {
+            Ok(((), tablar.remove_group(&group_id)?))
         });
     }
 
@@ -366,7 +374,7 @@ impl TablarView {
             .read(cx)
             .tablar()
             .group(&group_id)
-            .map(|g| g.label.clone())
+            .map(|group| group.label.clone())
             .unwrap_or_default();
         self.title_input.update(cx, |input, cx| {
             input.set_value(label, window, cx);
@@ -387,9 +395,11 @@ impl TablarView {
             .read(cx)
             .tablar()
             .group(&group_id)
-            .is_none_or(|g| g.label == label);
+            .is_none_or(|group| group.label == label);
         if !unchanged {
-            self.command(cx, None, |g| Ok(((), g.set_label(&group_id, &label)?)));
+            self.command(cx, None, |tablar| {
+                Ok(((), tablar.set_label(&group_id, &label)?))
+            });
         }
         cx.notify();
     }
@@ -409,38 +419,41 @@ fn plural(n: usize) -> &'static str {
 
 /// Which groups the shelf and history sections show.
 fn visible_groups<'a>(
-    g: &'a Tablar,
+    tablar: &'a Tablar,
     query: &str,
     filter: Filter,
 ) -> (Vec<&'a Group>, Vec<&'a Group>) {
     let groups = if query.trim().is_empty() {
-        g.groups()
+        tablar.groups()
     } else {
-        g.search(query)
+        tablar.search(query)
     };
     let shelf = groups
         .iter()
         .copied()
-        .filter(|g| !g.is_structured())
+        .filter(|group| !group.is_structured())
         .collect();
     let mut history: Vec<&Group> = match filter {
         Filter::Modified | Filter::Used => groups
             .iter()
             .copied()
-            .filter(|g| g.is_structured())
+            .filter(|group| group.is_structured())
             .collect(),
-        Filter::Starred => groups.iter().copied().filter(|g| g.is_starred).collect(),
+        Filter::Starred => groups
+            .iter()
+            .copied()
+            .filter(|group| group.is_starred)
+            .collect(),
     };
     if filter == Filter::Used {
-        history.sort_by_key(|grp| std::cmp::Reverse(g.last_used(grp)));
+        history.sort_by_key(|group| std::cmp::Reverse(tablar.last_used(group)));
     }
     (shelf, history)
 }
 
 // ---- rendering -------------------------------------------------------------
 //
-// Layout follows the legacy app: a grey browser band on top, then search,
-// shelf and history; rows are one line high with title | URL columns, badges
+// Layout: a grey browser band on top, then search, shelf and history; rows are one line high with title | URL columns, badges
 // as dots that turn into labels (plus actions) on hover; the selection panel
 // floats above everything.
 
@@ -452,7 +465,7 @@ struct Row {
     title: String,
     /// Show the URL column (browser tabs show only the title).
     show_url: bool,
-    /// Show the "open tab" badge and the open/close action.
+    /// Show the "open" badge and the open/close action.
     show_open: bool,
     border: bool,
     actions: Vec<AnyElement>,
@@ -473,7 +486,7 @@ impl Row {
     }
 }
 
-/// The puzzle icon the legacy app used for unstarred groups.
+/// The icon of groups that are not starred.
 struct Puzzle;
 
 impl IconNamed for Puzzle {
@@ -482,19 +495,55 @@ impl IconNamed for Puzzle {
     }
 }
 
+/// A scrollable list inside the scrollable window. gpui scrolls both at once; this makes
+/// the window wait until the list is at its end and a new scroll gesture starts.
+#[derive(Default)]
+struct NestedScroll {
+    handle: ScrollHandle,
+    last_scrolled: Rc<Cell<Option<Instant>>>,
+}
+
+impl NestedScroll {
+    /// Events of one gesture, including its momentum, are closer together than this.
+    const GESTURE_GAP: Duration = Duration::from_millis(200);
+
+    /// Runs after gpui has scrolled the list and before it scrolls the window.
+    fn listener(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+        let handle = self.handle.clone();
+        let last_scrolled = self.last_scrolled.clone();
+        move |event, window, cx| {
+            let delta = event.delta.pixel_delta(window.line_height()).y;
+            let after = handle.offset().y;
+            let scrolled = is_scrolling(after - delta, after, handle.max_offset().y);
+            let same_gesture = last_scrolled
+                .get()
+                .is_some_and(|at| at.elapsed() < Self::GESTURE_GAP);
+            if scrolled || same_gesture {
+                last_scrolled.set(Some(Instant::now()));
+                cx.stop_propagation();
+            }
+        }
+    }
+}
+
+/// Whether a list moves between two offsets, which may lie beyond its ends.
+fn is_scrolling(before: Pixels, after: Pixels, max: Pixels) -> bool {
+    before.clamp(-max, px(0.)) != after.clamp(-max, px(0.))
+}
+
 impl Render for TablarView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.clone();
-        let g = model.read(cx).tablar();
+        let tablar = model.read(cx).tablar();
         let theme = cx.theme();
-        let (shelf, history) = visible_groups(g, &self.query, self.filter);
+        let (shelf, history) = visible_groups(tablar, &self.query, self.filter);
         let searching = !self.query.trim().is_empty();
         let now = now_ms();
 
-        let browser = self.render_browser(g, cx);
-        let shelf_section = self.render_shelf(g, &shelf, searching, now, cx);
-        let history_section = self.render_history(g, &history, searching, window, cx);
-        let panel = self.render_panel(g, cx);
+        let browser = self.render_browser(tablar, cx);
+        let shelf_section = self.render_shelf(tablar, &shelf, searching, now, cx);
+        let history_section = self.render_history(tablar, &history, searching, cx);
+        let panel = self.render_panel(tablar, cx);
         let toast = self.render_toast(cx);
         let search = Input::new(&self.search)
             .large()
@@ -525,23 +574,18 @@ impl Render for TablarView {
             .text_color(theme.foreground)
             .text_sm()
             .child(
-                div()
-                    .id("scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(
-                        v_flex().child(browser).child(
-                            v_flex()
-                                .px_5()
-                                .pt_5()
-                                // room to scroll the last group above the floating panel
-                                .pb(if panel.is_some() { px(300.) } else { px(20.) })
-                                .child(search)
-                                .child(shelf_section)
-                                .child(history_section),
-                        ),
+                div().id("scroll").size_full().overflow_y_scroll().child(
+                    v_flex().child(browser).child(
+                        v_flex()
+                            .px_5()
+                            .pt_5()
+                            // room to scroll the last group above the floating panel
+                            .pb(if panel.is_some() { px(300.) } else { px(20.) })
+                            .child(search)
+                            .child(shelf_section)
+                            .child(history_section),
                     ),
+                ),
             )
             .children(panel)
             .children(toast)
@@ -581,9 +625,9 @@ impl TablarView {
             }))
     }
 
-    fn render_browser(&mut self, g: &Tablar, cx: &Context<Self>) -> AnyElement {
+    fn render_browser(&mut self, tablar: &Tablar, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let windows = g.open_windows();
+        let windows = tablar.open_windows();
         let header = self.section_header(
             "BROWSER",
             (!windows.is_empty()).then_some((
@@ -595,7 +639,7 @@ impl TablarView {
             cx,
         );
 
-        let body = if !g.is_connected() {
+        let body = if !tablar.is_connected() {
             div()
                 .text_color(theme.muted_foreground)
                 .child("Browser extension is not connected.")
@@ -652,7 +696,7 @@ impl TablarView {
         } else {
             let mut list = v_flex().gap_3();
             for (ix, w) in windows.into_iter().enumerate() {
-                list = list.child(self.render_window(g, ix, w, cx));
+                list = list.child(self.render_window(tablar, ix, w, cx));
             }
             list.into_any_element()
         };
@@ -672,7 +716,7 @@ impl TablarView {
 
     fn render_window(
         &mut self,
-        g: &Tablar,
+        tablar: &Tablar,
         ix: usize,
         w: OpenWindow,
         cx: &Context<Self>,
@@ -690,18 +734,32 @@ impl TablarView {
                 };
                 let id = format!("w{ix}-t{}", tab.tab_id);
                 let mut row = Row::new(id.clone(), None, &tab.url, title);
-                // every row here is an open tab: no badge, just a way to close it
+                // every row here is an open tab: no badge, just ways to shelve and close it
                 row.show_url = false;
                 row.show_open = false;
+                let shelved = tablar.is_shelved(&tab.url);
+                let url = tab.url.clone();
                 row.actions.push(
-                    action_button(format!("{id}-close"), "close tab", cx)
+                    action_button(
+                        format!("{id}-shelve"),
+                        if shelved { "on shelf" } else { "shelve" },
+                    )
+                    .disabled(shelved)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.shelve(url.clone(), cx);
+                    }))
+                    .into_any_element(),
+                );
+                row.actions.push(
+                    action_button(format!("{id}-close"), "close tab")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.close_tabs(vec![close.clone()], cx);
                         }))
                         .into_any_element(),
                 );
-                self.render_row(g, row, cx)
+                self.render_row(tablar, row, cx)
             })
             .collect();
 
@@ -766,7 +824,7 @@ impl TablarView {
 
     fn render_shelf(
         &mut self,
-        g: &Tablar,
+        tablar: &Tablar,
         shelf: &[&Group],
         searching: bool,
         now: i64,
@@ -785,7 +843,7 @@ impl TablarView {
             body = body.child(div().text_color(theme.muted_foreground).child(if searching {
                 "No shelved pages match."
             } else {
-                "No pages on the shelf. Use the browser extension's context menu to shelve pages."
+                "No pages on the shelf. Shelve open tabs above, or pages with a right-click in the browser."
             }));
         }
         let mut last_label = String::new();
@@ -814,11 +872,11 @@ impl TablarView {
                     format!("shelf-{}-{url}", group.id),
                     Some(&group.id),
                     url,
-                    g.title(url).to_owned(),
+                    tablar.title(url).to_owned(),
                 );
                 row.border = i + 1 < n;
                 row.actions.push(
-                    action_button(format!("shelf-{}-{url}-remove", group.id), "remove", cx)
+                    action_button(format!("shelf-{}-{url}-remove", group.id), "remove")
                         .danger()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -826,7 +884,7 @@ impl TablarView {
                         }))
                         .into_any_element(),
                 );
-                rows.push(self.render_row(g, row, cx));
+                rows.push(self.render_row(tablar, row, cx));
             }
             body = body.child(
                 v_flex()
@@ -842,7 +900,10 @@ impl TablarView {
         let list = div()
             .id("shelf-list")
             .when(!self.shelf_expanded, |d| {
-                d.max_h(px(SHELF_HEIGHT)).overflow_y_scroll()
+                d.max_h(px(SHELF_HEIGHT))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.shelf_scroll.handle)
+                    .on_scroll(self.shelf_scroll.listener())
             })
             .child(body);
 
@@ -859,10 +920,9 @@ impl TablarView {
 
     fn render_history(
         &mut self,
-        g: &Tablar,
+        tablar: &Tablar,
         history: &[&Group],
         searching: bool,
-        window: &mut Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -912,7 +972,7 @@ impl TablarView {
         if history.is_empty() {
             let text = if searching {
                 "No curated groups match."
-            } else if g.groups().is_empty() {
+            } else if tablar.groups().is_empty() {
                 "No curated groups yet. Select pages and group them to start."
             } else {
                 "No curated groups found."
@@ -920,7 +980,7 @@ impl TablarView {
             body = body.child(div().text_color(theme.muted_foreground).child(text));
         }
         for group in history.iter().take(self.history_limit) {
-            body = body.child(self.render_group(g, group, window, cx));
+            body = body.child(self.render_group(tablar, group, cx));
         }
         if history.len() > self.history_limit {
             let hidden = history.len() - self.history_limit;
@@ -943,13 +1003,7 @@ impl TablarView {
             .into_any_element()
     }
 
-    fn render_group(
-        &mut self,
-        g: &Tablar,
-        group: &Group,
-        _window: &mut Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn render_group(&mut self, tablar: &Tablar, group: &Group, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let id = group.id.clone();
         let n = group.pages.len();
@@ -1005,12 +1059,12 @@ impl TablarView {
             .take(shown)
             .map(|url| {
                 let row = Row::new(
-                    format!("g-{id}-{url}"),
+                    format!("group-{id}-{url}"),
                     Some(&id),
                     url,
-                    g.title(url).to_owned(),
+                    tablar.title(url).to_owned(),
                 );
-                self.render_row(g, row, cx)
+                self.render_row(tablar, row, cx)
             })
             .collect();
         let toggle_rows = (n > ROW_LIMIT).then(|| {
@@ -1096,12 +1150,11 @@ impl TablarView {
                 .on_click(cx.listener(move |this, _, _, cx| this.select(select.clone(), cx)))
                 .into_any_element(),
         );
-        if group.pages.iter().any(|u| g.is_open(u)) {
+        if group.pages.iter().any(|u| tablar.is_open(u)) {
             let pages = group.pages.clone();
             buttons.push(
                 Button::new(SharedString::from(format!("close-{id}")))
                     .small()
-                    .success()
                     .label(format!("close open tab{}", plural(n)))
                     .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
                     .into_any_element(),
@@ -1118,10 +1171,10 @@ impl TablarView {
 
     /// A one-line page row: favicon | title | URL. Badges are dots that turn
     /// into labels on hover, next to the row's actions. Clicking toggles selection.
-    fn render_row(&mut self, g: &Tablar, mut row: Row, cx: &Context<Self>) -> AnyElement {
+    fn render_row(&mut self, tablar: &Tablar, mut row: Row, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let selected = self.is_selected(row.group_id.as_deref(), &row.url);
-        let open = row.show_open && g.is_open(&row.url);
+        let open = row.show_open && tablar.is_open(&row.url);
         let muted = theme.muted_foreground;
         let globe = move || {
             Icon::new(IconName::Globe)
@@ -1129,7 +1182,7 @@ impl TablarView {
                 .text_color(muted)
                 .into_any_element()
         };
-        let icon: AnyElement = match g.favicon(&row.url).and_then(|f| self.favicons.get(&f)) {
+        let icon: AnyElement = match tablar.favicon(&row.url).and_then(|f| self.favicons.get(&f)) {
             // some favicons are valid for browsers but not for gpui's decoder
             Some(image) => img(image)
                 .size_4()
@@ -1142,14 +1195,14 @@ impl TablarView {
         if row.show_open {
             let page = row.url.clone();
             let action = if open {
-                action_button(format!("{}-close", row.id), "close tab", cx)
-                    .success()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                action_button(format!("{}-close", row.id), "close tab").on_click(cx.listener(
+                    move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_pages(std::slice::from_ref(&page), cx);
-                    }))
+                    },
+                ))
             } else {
-                action_button(format!("{}-open", row.id), "open tab", cx).on_click(cx.listener(
+                action_button(format!("{}-open", row.id), "open tab").on_click(cx.listener(
                     move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_pages(vec![page.clone()], cx);
@@ -1164,7 +1217,7 @@ impl TablarView {
             badges.push(("selected", SELECTED));
         }
         if open {
-            badges.push(("open tab", OPEN));
+            badges.push(("open", OPEN));
         }
 
         let hover_group = SharedString::from(format!("row-{}", row.id));
@@ -1250,8 +1303,8 @@ impl TablarView {
             .into_any_element()
     }
 
-    /// The selection floats above the lists, like the legacy app's panel.
-    fn render_panel(&mut self, g: &Tablar, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The selection floats above the lists.
+    fn render_panel(&mut self, tablar: &Tablar, cx: &Context<Self>) -> Option<AnyElement> {
         if self.selection.is_empty() {
             return None;
         }
@@ -1275,7 +1328,6 @@ impl TablarView {
                     .child(kbd("esc", cx)),
             );
 
-        let count = self.selection.len();
         let rows: Vec<AnyElement> = self
             .selection
             .clone()
@@ -1283,11 +1335,11 @@ impl TablarView {
             .rev()
             .enumerate()
             .map(|(i, s)| {
-                let title = g.title(&s.url).to_owned();
+                let title = tablar.title(&s.url).to_owned();
                 let id = format!("sel-{}-{}", s.group_id.as_deref().unwrap_or("-"), s.url);
                 let mut row = Row::new(id, s.group_id.as_deref(), &s.url, title);
-                row.border = i + 1 < count;
-                self.render_row(g, row, cx)
+                row.border = i + 1 < n;
+                self.render_row(tablar, row, cx)
             })
             .collect();
         let list = div()
@@ -1471,7 +1523,7 @@ fn group_header(cx: &App) -> Div {
 }
 
 /// The small buttons revealed when hovering a row.
-fn action_button(id: String, label: &'static str, _cx: &Context<TablarView>) -> Button {
+fn action_button(id: String, label: &'static str) -> Button {
     Button::new(SharedString::from(id)).xsmall().label(label)
 }
 
@@ -1505,4 +1557,89 @@ fn kbd(text: &'static str, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(theme.muted_foreground)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    };
+    use tablar_core::config::Config;
+    use tablar_core::store::Store;
+    use tablar_core::{Tablar, server};
+
+    use super::{NestedScroll, TablarView, is_scrolling};
+    use crate::model::AppModel;
+
+    #[test]
+    fn a_list_scrolls_only_between_its_ends() {
+        let scrolling = |before, after| is_scrolling(px(before), px(after), px(100.));
+        assert!(scrolling(0., -10.));
+        assert!(scrolling(-95., -120.), "the last bit");
+        assert!(!scrolling(-100., -110.), "at the bottom");
+        assert!(!scrolling(-110., -120.), "several events in one frame");
+        assert!(!scrolling(0., 10.), "at the top");
+        assert!(!is_scrolling(px(0.), px(-10.), px(0.)), "nothing to scroll");
+    }
+
+    #[gpui_kit::test]
+    fn scrolling_the_shelf_does_not_scroll_the_window(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+        tablar
+            .shelve(
+                (0..30)
+                    .map(|i| format!("https://example.com/{i}"))
+                    .collect(),
+            )
+            .unwrap();
+        for i in 0..30 {
+            let urls = vec![format!("https://a.com/{i}"), format!("https://b.com/{i}")];
+            tablar.create_group("group", urls).unwrap();
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let (handle, events) = server::spawn(port).unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let model =
+                gpui_kit::AppContext::new(cx, |cx| AppModel::new(tablar, handle, events, cx));
+            TablarView::new(model, window, cx)
+        });
+        cx.simulate_resize(size(px(760.), px(860.)));
+        cx.run_until_parked();
+
+        let shelf = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.shelf_scroll.handle.clone())
+        };
+        let scroll = |cx: &mut VisualTestContext, dy: Pixels| {
+            let position = shelf(cx).bounds().center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), dy)),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        // the shelf moves up on the screen when the window scrolls
+        let top = shelf(cx).bounds().top();
+        let end = shelf(cx).max_offset().y;
+        assert!(end > px(100.), "the shelf has something to scroll");
+
+        scroll(cx, px(-50.));
+        assert_eq!(shelf(cx).offset().y, px(-50.));
+        assert_eq!(shelf(cx).bounds().top(), top);
+
+        // reaching the end within the same gesture does not move the window either
+        scroll(cx, -end);
+        scroll(cx, px(-50.));
+        assert_eq!(shelf(cx).offset().y, -end);
+        assert_eq!(shelf(cx).bounds().top(), top);
+
+        // a new gesture at the end does
+        std::thread::sleep(NestedScroll::GESTURE_GAP * 2);
+        scroll(cx, px(-50.));
+        assert_eq!(shelf(cx).bounds().top(), top - px(50.));
+    }
 }

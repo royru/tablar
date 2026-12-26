@@ -150,9 +150,10 @@ openTabsInNewWindow: false   # open pages in a new browser window
 
 ## Using it
 
-* **Browser**: the windows and tabs of connected browsers. Click tabs to select them.
-* **Shelf**: pages captured on their own (unlabeled single-page groups), for example via
-  the extension's context menu.
+* **Browser**: the windows and tabs of connected browsers. Click tabs to select them, or
+  hover over one to shelve or close it.
+* **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
+  section or with the extension's context menu.
 * **History**: curated groups, sorted by modification or by last use, or only starred
   groups. Click a title to rename it. Opening several pages of a labelled group puts
   them into a tab group of the same name.

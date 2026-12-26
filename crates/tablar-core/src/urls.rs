@@ -1,6 +1,6 @@
 use url::Url;
 
-/// Favicons are cached per host, like in the legacy app.
+/// The key under which favicons are cached.
 pub fn host(url: &str) -> Option<String> {
     Url::parse(url).ok()?.host_str().map(str::to_owned)
 }

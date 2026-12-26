@@ -10,7 +10,7 @@ pub fn now_ms() -> Millis {
         .unwrap_or(0)
 }
 
-/// Same shape as the legacy `randomId()`: base36, up to 13 characters.
+/// 12 characters of base36.
 pub fn random_id() -> String {
     const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     (0..12)

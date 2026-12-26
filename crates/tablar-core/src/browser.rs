@@ -87,10 +87,6 @@ impl BrowserState {
             .find(|t| !t.is_empty() && *t != url)
     }
 
-    pub fn active_url(&self) -> Option<&str> {
-        self.active.as_ref().map(|a| a.url.as_str())
-    }
-
     /// All tabs of all connected browsers (for favicon discovery).
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
         self.browsers
@@ -276,7 +272,7 @@ mod tests {
         );
         assert_eq!(apply(false, vec![tab(2, "b", true)]), vec![ended("b")]);
         assert_eq!(apply(false, vec![tab(2, "b", true)]), vec![]);
-        assert_eq!(b.active_url(), None);
+        assert_eq!(b.active, None);
         assert!(b.is_open("b") && !b.is_open("a"));
     }
 
@@ -326,7 +322,7 @@ mod tests {
             vec![ended("a"), started("b")]
         );
         assert_eq!(b.apply(1, "Chrome".into(), off("a"), 0), vec![]);
-        assert_eq!(b.active_url(), Some("b"));
+        assert_eq!(b.active.as_ref().unwrap().url, "b");
         assert_eq!(b.disconnect(1), vec![]);
         assert_eq!(b.disconnect(2), vec![ended("b")]);
         assert!(!b.is_connected());
