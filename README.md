@@ -4,16 +4,31 @@
 
 <h1 align="center">Tablar</h1>
 
+<p align="center">
+  Collect web pages as you work, group them as topics emerge, and let go of the tab clutter.
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" width="600" alt="The Tablar window: open browser windows on top, then search, the shelf with single pages, and the history with groups of pages">
+</p>
+
 > [!WARNING]
 > This is an experimental Rust rewrite of the project published in
 > [this paper](https://dl.acm.org/doi/10.1145/3772318.3791979). It is not the original
 > implementation and may not match its behavior.
 
-Capture and curate the web pages of your work. Tablar consists of a Mac app and a small
-extension for Chrome and other Chromium browsers (version 121 or newer).
+Tablar (Swiss German for a shelf board) consists of a native Mac app and a small extension for
+Chrome and other Chromium browsers (version 121 or newer). The app is written in Rust with
+[gpui](https://gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-kit).
 
-Tablar (Swiss German for a shelf board, and a home for your tabs) is a native macOS app written in Rust with [gpui](https://gpui.rs) and
-[gpui-component](https://github.com/longbridge/gpui-kit).
+* **Shelve** tabs you want to keep but don't need open, and close them.
+* **Group** pages that belong together, name the group, and reopen it as a whole.
+* **Search** everything you kept, and sort groups by when you last changed or used them.
+* **Undo** any change to your groups and shelf.
+* **Use the keyboard** for all of this, or drag and drop.
+
+**Privacy:** your data stays on your Mac, and there is no account or tracking. The app itself
+only goes online to download the icons of the websites you keep or have open.
 
 ## Install
 
@@ -51,88 +66,31 @@ You can change these shortcuts, and add ones for the other actions, at
 The extension can read the addresses and titles of your tabs, but not the content of pages.
 It only talks to the Tablar app on the same Mac.
 
-## Layout
+## Using it
 
-```
-crates/
-  tablar-core/    no UI: model, SQLite store, search, browser state, extension protocol + WebSocket server
-  tablar/         the gpui app (model entity + window)
-extension/
-  src/            the browser extension: plain JavaScript, loaded by the browser as it is
-  protocol.d.ts   the messages between extension and app (Rust side: tablar-core/src/protocol.rs)
-scripts/bundle-macos.sh   builds and signs target/release/Tablar.app
-```
+* **Browser**: the windows and tabs of connected browsers. Click tabs to select them, or
+  hover over one to shelve or close it.
+* **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
+  section or with the extension's context menu.
+* **History**: curated groups, sorted by modification or by last use, or only starred
+  groups. Hover over a group to see its buttons, click its icon to star it and its title to
+  rename it. Drag pages to reorder them or to move them to another group. Opening several
+  pages of a labelled group puts them into a tab group of the same name.
+* Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
+  an existing group, open, copy or remove them.
+* Closing the window keeps Tablar running for the extension; click the Dock icon or press
+  `⌘0` to reopen it. `⌘Q` quits.
 
-### Architecture
-
-Data flows in one direction:
-
-```
- browser extension ──ws──▶ server thread ──channel──▶ AppModel ──▶ Tablar (core)
-                                                       ▲   │          │  mutate model, write through to SQLite
- TablarView (UI state) ── commands ────────────────────┘   │          ▼
-        ▲                                                  │       Effects { messages to the extension,
-        └──────────── cx.notify() / ModelEvent ◀───────────┘                 favicons to fetch, pages to select }
-```
-
-* `tablar_core::Tablar` owns all data: the shelf (groups + URL index), page titles and
-  visits, favicons, and the state of the connected browsers. Every command and every
-  extension message is a method call that returns `Effects` instead of calling out.
-  This makes the whole behaviour unit-testable without gpui or a browser.
-* `AppModel` (a gpui entity) is the only owner of `Tablar`. It runs the effects
-  (sending messages, fetching favicons in the background) and notifies the views.
-* `TablarView` keeps only UI state: selection, filter, what is expanded, which title is
-  being edited.
-
-* The extension keeps no state that matters, because Chrome may stop its service worker at any
-  time. It sends a snapshot of all windows and tabs after every change; the app works out
-  visits, focus times and which search led to a page.
-
-## Development
-
-Requires the toolchain pinned in `rust-toolchain.toml` (installed automatically by rustup).
-
-```sh
-cargo dev               # run the app on target/dev-data (empty at first)
-cargo test --workspace
-```
-
-`cargo dev` is an alias in `.cargo/config.toml`. The browser extension only connects to port
-8083, so quit an installed Tablar first.
-
-The dev data folder is never the real one, and `cargo clean` deletes it.
-
-Dependencies are optimized even in dev builds (see `Cargo.toml`), so the debug app is
-responsive, and only our own crates are rebuilt after a change (about a second).
-
-After changing the extension, click its reload button on `chrome://extensions`. It needs no
-build step; Node.js is only used to check the types:
-
-```sh
-cd extension && npm install && npm run check
-```
-
-### Signing
-
-`./scripts/bundle-macos.sh` signs the app ad hoc, which is enough on the Mac that built it.
-To sign with a "Developer ID Application" certificate, install it in your keychain and pass
-its name:
-
-```sh
-security find-identity -v -p codesigning   # lists the names
-CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./scripts/bundle-macos.sh
-```
-
-To let others open a downloaded copy without warnings, also notarize the signed app:
-
-```sh
-xcrun notarytool store-credentials tablar   # once; asks for your Apple ID and team
-ditto -c -k --keepParent target/release/Tablar.app target/release/tablar.zip
-xcrun notarytool submit target/release/tablar.zip --keychain-profile tablar --wait
-xcrun stapler staple target/release/Tablar.app
-```
-
-Then zip the app again, so that the download contains the stapled ticket.
+| Shortcut | |
+| --- | --- |
+| `⌘F` | search; `↓` or `↩` goes to the results |
+| `↑` `↓` | move through the pages |
+| `Space`, `⇧↑` `⇧↓` | select a page, or several |
+| `↩`, `⌘↩` | open the page, or its whole group |
+| `⌘G`, `⌘C` | group the selected pages, or copy their addresses |
+| `⌘1` `⌘2` `⌘3` | sort by modification or by usage, or show only starred groups |
+| `⌘Z`, `⇧⌘Z` | undo or redo changes to groups and the shelf, until you quit |
+| `Esc` | cancel naming, clear the selection, then the search |
 
 ## Data and configuration
 
@@ -149,31 +107,15 @@ Everything lives in one data folder, by default `~/Library/Application Support/t
 openTabsInNewWindow: false   # open pages in a new browser window
 ```
 
-## Using it
+## Development
 
-* **Browser**: the windows and tabs of connected browsers. Click tabs to select them, or
-  hover over one to shelve or close it.
-* **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
-  section or with the extension's context menu.
-* **History**: curated groups, sorted by modification or by last use, or only starred
-  groups. Hover over a group to see its buttons, click its icon to star it and its title to
-  rename it. Drag pages to reorder them or to move them to another group. Opening several pages of a labelled group puts
-  them into a tab group of the same name.
-* Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
-  an existing group, open, copy or remove them.
-* Closing the window keeps Tablar running for the extension; click the Dock icon or press
-  `⌘0` to reopen it. `⌘Q` quits.
+```sh
+cargo dev               # run the app on target/dev-data (empty at first)
+cargo test --workspace
+```
 
-| Shortcut | |
-| --- | --- |
-| `⌘F` | search; `↓` or `↩` goes to the results |
-| `↑` `↓` | move through the pages |
-| `Space`, `⇧↑` `⇧↓` | select a page, or several |
-| `↩`, `⌘↩` | open the page, or its whole group |
-| `⌘G`, `⌘C` | group the selected pages, or copy their addresses |
-| `⌘1` `⌘2` `⌘3` | sort by modification or by usage, or show only starred groups |
-| `⌘Z`, `⇧⌘Z` | undo or redo changes to groups and the shelf, until you quit |
-| `Esc` | cancel naming, clear the selection, then the search |
+See [docs/development.md](docs/development.md) for the code layout, the architecture, working on
+the extension, and signing the app.
 
 ## License
 
