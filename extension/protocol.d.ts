@@ -24,7 +24,7 @@ export type ToApp =
   | { type: "navigation"; tabId: number; openerTabId?: number; url: string; followsLink: boolean }
   /** Put each page on the shelf. */
   | { type: "shelve"; urls: string[] }
-  /** Bring up tablar with the pages selected, so that the user can group them. */
+  /** Bring up Tablar with the pages selected, so that the user can group them. */
   | { type: "select"; urls: string[] }
   /** Keeps the service worker alive. */
   | { type: "ping" }

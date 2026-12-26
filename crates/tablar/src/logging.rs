@@ -51,7 +51,7 @@ pub fn init(data_dir: Option<&Path>) {
     if let Some(e) = failed {
         warn!("[main] no log file: {e}");
     }
-    info!("[main] tablar {}", env!("CARGO_PKG_VERSION"));
+    info!("[main] Tablar {}", env!("CARGO_PKG_VERSION"));
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {

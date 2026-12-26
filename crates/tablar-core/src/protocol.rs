@@ -48,7 +48,7 @@ pub enum Inbound {
     },
     /// Put each page on the shelf.
     Shelve { urls: Vec<String> },
-    /// Bring up tablar with the pages selected, so that the user can group them.
+    /// Bring up Tablar with the pages selected, so that the user can group them.
     Select { urls: Vec<String> },
     /// Keeps the extension's service worker alive.
     Ping,

@@ -1,4 +1,4 @@
-//! tablar core: everything that is not UI.
+//! Tablar core: everything that is not UI.
 //!
 //! Data flow is one-directional. The browser extension talks to the
 //! [`server`], whose messages are handed to [`Tablar::handle_message`]. UI

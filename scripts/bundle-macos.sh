@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and signs target/release/tablar.app from the Rust workspace.
+# Builds and signs target/release/Tablar.app from the Rust workspace.
 #
 # CODESIGN_IDENTITY  certificate to sign with, as listed by
 #                    `security find-identity -v -p codesigning`
@@ -16,7 +16,7 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home"$'\x1f'"--remap-
 cargo build --release --locked -p tablar
 version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="tablar"))')
 
-app=target/release/tablar.app
+app=target/release/Tablar.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/tablar "$app/Contents/MacOS/tablar"
@@ -26,8 +26,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>tablar</string>
-  <key>CFBundleDisplayName</key><string>tablar</string>
+  <key>CFBundleName</key><string>Tablar</string>
+  <key>CFBundleDisplayName</key><string>Tablar</string>
   <key>CFBundleIdentifier</key><string>ch.royru.tablar</string>
   <key>CFBundleExecutable</key><string>tablar</string>
   <key>CFBundleIconFile</key><string>icon</string>

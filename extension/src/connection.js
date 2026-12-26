@@ -1,4 +1,4 @@
-// The WebSocket connection to the tablar app.
+// The WebSocket connection to the Tablar app.
 
 /** @import { FromApp, ToApp } from "../protocol" */
 

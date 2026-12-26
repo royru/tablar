@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "tablar",
-  "description": "Connects your browser to the tablar app on this Mac.",
+  "name": "Tablar",
+  "description": "Connects your browser to the Tablar app on this Mac.",
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArDBVXHwHk4BwwQWEI95vJ7nNW3dqkAnOG3/RuLP8cYtAaKeApS0woQ64Gq2PmUDqWv6d3j8y5KdZxEdsbrb+WG8ZBoE45t23BZEuHhcchI3dOsiEQvh5aZ9aiMbLGu+nWofYYw/TE1PIjp6AuI0piSGbMZo+rDRltv4jZJl/6d7sBVb7TC6gtWm0G2PwW0gSUhfu85tjiOhUlYhq8HiDWuhyBdJ0wtwv+MRiG6oAg5LRmARszOuFwdoEedWZLo6yZN4KD4nKLNp5tLOyuCtIFn/b2UuEem8FymctCeYAygW83USX6jW1hcidtwyeus0Y9MV7ThuGK4FgyHloOqbqHwIDAQAB",
   "minimum_chrome_version": "121",

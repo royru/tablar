@@ -19,7 +19,7 @@ use tablar_core::{Tablar, server};
 use crate::model::{AppModel, ModelEvent};
 use crate::view::TablarView;
 
-/// gpui-kit's bundled icons plus the few Lucide icons tablar adds.
+/// gpui-kit's bundled icons plus the few Lucide icons Tablar adds.
 struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -107,7 +107,7 @@ fn main() {
     let started = args.and_then(|args| start(&args));
 
     let app = gpui_kit::application().with_assets(AppAssets);
-    // closing the window keeps tablar running for the extension; the Dock icon reopens it
+    // closing the window keeps Tablar running for the extension; the Dock icon reopens it
     app.on_reopen(|cx| {
         if cx.windows().is_empty()
             && let Some(MainModel(model)) = cx.try_global::<MainModel>().cloned()
@@ -126,8 +126,8 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![Menu {
-            name: "tablar".into(),
-            items: vec![MenuItem::action("Quit tablar", Quit)],
+            name: "Tablar".into(),
+            items: vec![MenuItem::action("Quit Tablar", Quit)],
             disabled: false,
         }]);
 
@@ -201,7 +201,7 @@ impl Render for ErrorView {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::BOLD)
-                    .child("tablar could not start"),
+                    .child("Tablar could not start"),
             )
             .child(div().text_color(theme.danger).child(self.0.clone()))
     }

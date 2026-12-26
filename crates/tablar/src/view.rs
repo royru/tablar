@@ -1,4 +1,4 @@
-//! The tablar window. Holds UI-only state (selection, filter, what is
+//! The Tablar window. Holds UI-only state (selection, filter, what is
 //! expanded, which title is being edited) and renders from [`AppModel`].
 //! All data changes go through [`AppModel::apply`].
 

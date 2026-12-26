@@ -1,4 +1,4 @@
 [alias]
 # Run the app on a separate dev data folder (empty at first). The browser extension only
-# connects to one port, so quit an installed tablar first.
+# connects to one port, so quit an installed Tablar first.
 dev = "run -p tablar -- --data-dir target/dev-data"

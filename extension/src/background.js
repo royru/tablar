@@ -1,4 +1,4 @@
-// Service worker: reports the open windows and tabs to tablar, and opens and closes tabs for it.
+// Service worker: reports the open windows and tabs to Tablar, and opens and closes tabs for it.
 //
 // Chrome may stop and restart this script at any time, so it keeps no state that matters.
 // All listeners must be registered synchronously, or Chrome will not wake the script for them.
@@ -10,7 +10,7 @@ import { connect, send, sendWhenOpen, setHandlers } from "./connection.js"
 setHandlers({ onOpen, onClose, onMessage })
 connect()
 
-// If tablar is not running yet, keep trying (30s is the shortest period Chrome allows).
+// If Tablar is not running yet, keep trying (30s is the shortest period Chrome allows).
 chrome.alarms.create("connect", { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener(connect)
 chrome.runtime.onStartup.addListener(connect)

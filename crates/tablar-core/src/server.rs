@@ -73,7 +73,7 @@ impl ServerHandle {
 /// in the background.
 pub fn spawn(port: u16) -> Result<(ServerHandle, EventReceiver<ServerEvent>)> {
     let listener = TcpListener::bind(("127.0.0.1", port)).with_context(|| {
-        format!("could not listen on port {port}. Is another tablar instance running?")
+        format!("could not listen on port {port}. Is another Tablar instance running?")
     })?;
     info!("[server] listening on 127.0.0.1:{port}");
 
@@ -100,7 +100,7 @@ pub fn spawn(port: u16) -> Result<(ServerHandle, EventReceiver<ServerEvent>)> {
 }
 
 /// Browsers let any website open a WebSocket to localhost, but always send the page's
-/// origin along. Only tablar's own extension may connect; clients without an origin are
+/// origin along. Only Tablar's own extension may connect; clients without an origin are
 /// not browsers (local scripts, tests).
 ///
 /// The id follows from the `key` in `extension/src/manifest.json`, so it is the same in
@@ -194,7 +194,7 @@ fn run(
                     Err(e) if !warned => {
                         warned = true;
                         warn!(
-                            "[server] client {id} sends messages tablar does not understand: {e}"
+                            "[server] client {id} sends messages Tablar does not understand: {e}"
                         );
                     }
                     Err(e) => debug!("[server] client {id}: {e}"),

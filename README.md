@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="crates/tablar/assets/icon.svg" width="128" alt="tablar icon">
+  <img src="crates/tablar/assets/icon.svg" width="128" alt="Tablar icon">
 </p>
 
-<h1 align="center">tablar</h1>
+<h1 align="center">Tablar</h1>
 
 > [!WARNING]
 > This is an experimental Rust rewrite of the project published in
 > [this paper](https://dl.acm.org/doi/10.1145/3772318.3791979). It is not the original
 > implementation and may not match its behavior.
 
-Capture and curate the web pages of your work. tablar consists of a Mac app and a small
+Capture and curate the web pages of your work. Tablar consists of a Mac app and a small
 extension for Chrome and other Chromium browsers (version 121 or newer).
 
-tablar (Swiss German for a shelf board, and a home for your tabs) is a native macOS app written in Rust with [gpui](https://gpui.rs) and
+Tablar (Swiss German for a shelf board, and a home for your tabs) is a native macOS app written in Rust with [gpui](https://gpui.rs) and
 [gpui-component](https://github.com/longbridge/gpui-kit).
 
 ## Install
@@ -29,10 +29,10 @@ There are no downloads yet, so you build the app yourself. You need:
 
 Then:
 
-1. Quit tablar if it is running.
-2. Drag `target/release/tablar.app` into your Applications folder, replacing an older version.
+1. Quit Tablar if it is running.
+2. Drag `target/release/Tablar.app` into your Applications folder, replacing an older version.
    Your data is stored elsewhere and is kept.
-3. Open tablar.
+3. Open Tablar.
 
 ### Browser extension
 
@@ -41,7 +41,7 @@ and choose the folder `extension/src`. Keep that folder: the browser loads the e
 there.
 
 The extension finds the app by itself, within 30 seconds after either of them starts. While
-they are connected, the context menu of web pages and links has a tablar entry. If you select
+they are connected, the context menu of web pages and links has a Tablar entry. If you select
 several tabs (`⌘`-click them), **Shelve** and **Group** take all of them.
 
 `⇧⌘S` shelves the current page or the selected tabs, and `⇧⌘K` groups all pages of the window.
@@ -49,7 +49,7 @@ You can change these shortcuts, and add ones for the other actions, at
 `chrome://extensions/shortcuts`.
 
 The extension can read the addresses and titles of your tabs, but not the content of pages.
-It only talks to the tablar app on the same Mac.
+It only talks to the Tablar app on the same Mac.
 
 ## Layout
 
@@ -60,7 +60,7 @@ crates/
 extension/
   src/            the browser extension: plain JavaScript, loaded by the browser as it is
   protocol.d.ts   the messages between extension and app (Rust side: tablar-core/src/protocol.rs)
-scripts/bundle-macos.sh   builds and signs target/release/tablar.app
+scripts/bundle-macos.sh   builds and signs target/release/Tablar.app
 ```
 
 ### Architecture
@@ -98,7 +98,7 @@ cargo test --workspace
 ```
 
 `cargo dev` is an alias in `.cargo/config.toml`. The browser extension only connects to port
-8083, so quit an installed tablar first.
+8083, so quit an installed Tablar first.
 
 The dev data folder is never the real one, and `cargo clean` deletes it.
 
@@ -127,9 +127,9 @@ To let others open a downloaded copy without warnings, also notarize the signed 
 
 ```sh
 xcrun notarytool store-credentials tablar   # once; asks for your Apple ID and team
-ditto -c -k --keepParent target/release/tablar.app target/release/tablar.zip
+ditto -c -k --keepParent target/release/Tablar.app target/release/tablar.zip
 xcrun notarytool submit target/release/tablar.zip --keychain-profile tablar --wait
-xcrun stapler staple target/release/tablar.app
+xcrun stapler staple target/release/Tablar.app
 ```
 
 Then zip the app again, so that the download contains the stapled ticket.
@@ -159,7 +159,7 @@ openTabsInNewWindow: false   # open pages in a new browser window
   them into a tab group of the same name.
 * Select pages anywhere, then **group** them, **add selected** to an existing group, open,
   copy or remove them. `⌘F` focuses search, `Esc` clears the selection.
-* Closing the window keeps tablar running for the extension; click the Dock icon to
+* Closing the window keeps Tablar running for the extension; click the Dock icon to
   reopen it. `⌘Q` quits.
 
 ## License

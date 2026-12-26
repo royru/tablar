@@ -10,7 +10,7 @@
 # Local Claude Code settings
 .claude/settings.local.json
 
-# tablar databases hold browsing history; never commit them
+# Tablar databases hold browsing history; never commit them
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
