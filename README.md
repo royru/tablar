@@ -2,14 +2,15 @@
   <img src="crates/tablar/assets/icon.svg" width="128" alt="Tablar icon">
 </p>
 
-<h1 align="center">Tablar</h1>
+<h1 align="center">tablar</h1>
 
 <p align="center">
+  <b>One shelf for all your browsers.</b><br>
   Collect web pages as you work, group them as topics emerge, and let go of the tab clutter.
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="600" alt="The Tablar window: open browser windows on top, then search, the shelf with single pages, and the history with groups of pages">
+  <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the history with groups of pages">
 </p>
 
 > [!WARNING]
@@ -18,9 +19,12 @@
 > implementation and may not match its behavior.
 
 Tablar (Swiss German for a shelf board) consists of a native Mac app and a small extension for
-Chrome and other Chromium browsers (version 121 or newer). The app is written in Rust with
-[gpui](https://gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-kit).
+Chrome and other Chromium browsers (version 121 or newer) and for Firefox (140 or newer). The
+app is written in Rust with [gpui](https://gpui.rs) and
+[gpui-component](https://github.com/longbridge/gpui-kit).
 
+* **Work across browsers**: shelve a page in Chrome, pick it up in Firefox, or move a whole
+  window from one to the other.
 * **Shelve** tabs you want to keep but don't need open, and close them.
 * **Group** pages that belong together, name the group, and reopen it as a whole.
 * **Search** everything you kept, and sort groups by when you last changed or used them.
@@ -51,25 +55,44 @@ Then:
 
 ### Browser extension
 
-Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**
-and choose the folder `extension/src`. Keep that folder: the browser loads the extension from
-there.
+Install it in every browser that you want to use with Tablar.
+
+**Chrome and other Chromium browsers:** open `chrome://extensions`, turn on **Developer mode**
+(top right), click **Load unpacked** and choose the folder `extension/src`. Keep that folder:
+the browser loads the extension from there.
+
+**Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and
+choose the file `extension/src/manifest.json`. Firefox removes it again when you quit, because
+the extension is not signed by Mozilla yet. Firefox Developer Edition can keep it:
+
+1. Pack the extension: `(cd extension/src && zip -r ../tablar.xpi .)`
+2. In `about:config`, set `xpinstall.signatures.required` to `false`.
+3. In `about:addons`, click the gear, then **Install Add-on From File…**, and choose
+   `extension/tablar.xpi`.
 
 The extension finds the app by itself, within 30 seconds after either of them starts. While
 they are connected, the context menu of web pages and links has a Tablar entry. If you select
 several tabs (`⌘`-click them), **Shelve** and **Group** take all of them.
 
-`⇧⌘S` shelves the current page or the selected tabs, and `⇧⌘K` groups all pages of the window.
-You can change these shortcuts, and add ones for the other actions, at
-`chrome://extensions/shortcuts`.
+`⇧⌘S` (in Firefox `⌃⇧S`) shelves the current page or the selected tabs, and `⇧⌘K` groups all
+pages of the window. You can change these shortcuts, and add ones for the other actions, at
+`chrome://extensions/shortcuts`, or in Firefox at `about:addons` with the gear and **Manage
+Extension Shortcuts**.
 
 The extension can read the addresses and titles of your tabs, but not the content of pages.
 It only talks to the Tablar app on the same Mac.
 
 ## Using it
 
-* **Browser**: the windows and tabs of connected browsers. Click tabs to select them, or
-  hover over one to shelve or close it.
+* **Browser windows** are the cards at the top, with an icon for each tab, the rightmost first.
+  The window that you used last comes first; scroll sideways for more. Click an icon to jump to
+  that tab in its browser. A line under it means that the page is in one of your groups. If a
+  window has pages of several groups, there is a dot for each.
+* Click a card to see its tabs in a list below, sorted by group. **Close group** closes the
+  tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
+  that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it
+  or close it. **Move to…** reopens a group, or the whole window, in a new window of another
+  browser and then closes it in the first one.
 * **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
   section or with the extension's context menu.
 * **History**: curated groups, sorted by modification or by last use, or only starred
@@ -78,8 +101,10 @@ It only talks to the Tablar app on the same Mac.
   pages of a labelled group puts them into a tab group of the same name.
 * Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
   an existing group, open, copy or remove them.
-* Closing the window keeps Tablar running for the extension; click the Dock icon or press
-  `⌘0` to reopen it. `⌘Q` quits.
+* With several browsers connected, **open in…** lets you choose one. `↩` uses the browser that
+  you used last.
+* Drag the window by its top edge. Closing it keeps Tablar running for the extension; click the
+  Dock icon or press `⌘0` to reopen it. `⌘Q` quits.
 
 | Shortcut | |
 | --- | --- |

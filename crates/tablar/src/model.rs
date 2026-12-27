@@ -6,6 +6,8 @@ use log::{error, warn};
 use tablar_core::server::{EventReceiver, ServerEvent, ServerHandle};
 use tablar_core::{Effects, Tablar, favicon};
 
+use crate::platform;
+
 /// Things views need to react to beyond "the model changed" (which is `cx.notify()`).
 #[derive(Clone, Debug)]
 pub enum ModelEvent {
@@ -114,9 +116,13 @@ impl AppModel {
             send,
             fetch_favicons,
             select_pages,
+            show_browser,
         } = effects;
         for (target, msg) in send {
             self.server.send(target, &msg);
+        }
+        if let Some(name) = show_browser {
+            platform::bring_to_front(&name);
         }
         for req in fetch_favicons {
             let url = req.favicon_url.clone();

@@ -25,7 +25,7 @@ impl TablarView {
         let theme = cx.theme();
         let header = self.section_header(
             "SHELF",
-            Some(("shelf-toggle", self.shelf_expanded, "shelf")),
+            ("shelf-toggle", self.shelf_expanded, "shelf"),
             |this| this.shelf_expanded = !this.shelf_expanded,
             cx,
         );

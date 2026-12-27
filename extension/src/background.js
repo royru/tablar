@@ -1,16 +1,23 @@
-// Service worker: reports the open windows and tabs to Tablar, and opens and closes tabs for it.
+// Background script: reports the open windows and tabs to Tablar, and opens and closes tabs for it.
 //
-// Chrome may stop and restart this script at any time, so it keeps no state that matters.
-// All listeners must be registered synchronously, or Chrome will not wake the script for them.
+// Chrome runs it as a service worker and Firefox in a hidden page. Both may stop and restart it at
+// any time, so it keeps no state that matters. All listeners must be registered synchronously, or
+// the browser will not wake the script for them.
 
 /** @import { FromApp, Tab } from "../protocol" */
 
 import { connect, send, sendWhenOpen, setHandlers } from "./connection.js"
 
+/**
+ * Firefox's own API, for what `chrome` does not have. Undefined in other browsers.
+ * @type {any}
+ */
+const firefox = "getBrowserInfo" in chrome.runtime ? chrome : undefined
+
 setHandlers({ onOpen, onClose, onMessage })
 connect()
 
-// If Tablar is not running yet, keep trying (30s is the shortest period Chrome allows).
+// If Tablar is not running yet, keep trying (30s is the shortest period that browsers allow).
 chrome.alarms.create("connect", { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener(connect)
 chrome.runtime.onStartup.addListener(connect)
@@ -32,6 +39,8 @@ function onMessage(message) {
       return openTabs(message)
     case "close-tabs":
       return closeTabs(message.tabs)
+    case "show-tab":
+      return showTab(message.id)
   }
 }
 
@@ -47,10 +56,13 @@ let pendingReport
 function report() {
   pendingReport ??= setTimeout(async () => {
     pendingReport = undefined
-    const windows = await chrome.windows.getAll({ populate: true })
+    const [name, windows] = await Promise.all([
+      browserName(),
+      chrome.windows.getAll({ populate: true }),
+    ])
     send({
       type: "browser",
-      name: browserName(),
+      name,
       windows: windows.map(w => ({
         id: w.id ?? -1,
         focused: w.focused,
@@ -77,8 +89,9 @@ function urlOf(tab) {
   return tab.url || tab.pendingUrl || ""
 }
 
-/** For example "Google Chrome", "Microsoft Edge" or "Brave". */
-function browserName() {
+/** For example "Google Chrome", "Microsoft Edge", "Brave" or "Firefox". @returns {Promise<string>} */
+async function browserName() {
+  if (firefox) return (await firefox.runtime.getBrowserInfo()).name
   /** @type {{ brand: string }[]} */
   // @ts-ignore: not in TypeScript's types yet
   const brands = navigator.userAgentData?.brands ?? []
@@ -168,15 +181,28 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 })
 chrome.commands.onCommand.addListener(captureTabs)
 
+// Firefox takes screenshots with the shortcut for "shelve", and the manifest is for all browsers
+chrome.runtime.onInstalled.addListener(async () => {
+  const commands = (await firefox?.commands.getAll()) ?? []
+  if (commands.some((/** @type {chrome.commands.Command} */ c) => c.name === "shelve" && c.shortcut === "Command+Shift+S")) {
+    await firefox.commands.update({ name: "shelve", shortcut: "MacCtrl+Shift+S" })
+  }
+})
+
 // ---- requests from the app -------------------------------------------------
 
 /** @param {Extract<FromApp, { type: "open-tabs" }>} request */
-async function openTabs({ urls, label, newWindow }) {
+async function openTabs({ urls, label, newWindow, request }) {
   const window = newWindow
     ? undefined
     : await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined)
   if (!window) {
-    const created = await chrome.windows.create({ url: urls })
+    // Firefox opens none of them if there is one that it does not allow, like a settings page
+    const created = await chrome.windows.create({ url: urls }).catch(() => {
+      urls = urls.filter(url => /^https?:/.test(url))
+      return urls.length ? chrome.windows.create({ url: urls }) : undefined
+    })
+    if (request !== undefined) send({ type: "opened", request, urls: created ? urls : [] })
     if (label) await groupTabs(created?.tabs ?? [], label)
     return
   }
@@ -185,10 +211,12 @@ async function openTabs({ urls, label, newWindow }) {
   const open = await chrome.tabs.query({ windowId: window.id })
   const tabs = []
   for (const url of urls) {
-    tabs.push(
+    const tab =
       open.find(t => urlOf(t) === url) ??
-        (await chrome.tabs.create({ url, windowId: window.id, active: false })),
-    )
+      (await chrome.tabs
+        .create({ url, windowId: window.id, active: false })
+        .catch(() => undefined)) // a page that this browser does not allow
+    if (tab) tabs.push(tab)
   }
   const last = tabs.at(-1)?.id
   if (last === undefined) return
@@ -225,4 +253,10 @@ async function closeTabs(tabs) {
     const tab = await chrome.tabs.get(id).catch(() => undefined)
     if (tab && urlOf(tab) === url) await chrome.tabs.remove(id)
   }
+}
+
+/** @param {number} id */
+async function showTab(id) {
+  const tab = await chrome.tabs.update(id, { active: true }).catch(() => undefined) // just closed
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true })
 }

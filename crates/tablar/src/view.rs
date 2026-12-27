@@ -19,7 +19,7 @@ mod style;
 mod tests;
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,9 +28,11 @@ use gpui_kit::component::input::{Copy, Input, InputEvent, InputState, Redo, Undo
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tablar_core::browser::OpenTab;
 use tablar_core::model::now_ms;
 use tablar_core::search;
 
+use self::browser::{ClosedTab, WindowKey};
 use self::commands::Message;
 use self::panel::PANEL_SPACE;
 use self::scroll::NestedScroll;
@@ -76,7 +78,15 @@ pub struct TablarView {
     selection: Vec<Selected>,
     panel: Panel,
     message: Option<Message>,
-    browser_expanded: bool,
+    /// the browser window whose tabs are shown
+    open_window: Option<WindowKey>,
+    card_scroll: ScrollHandle,
+    /// the tabs of each window at the last change
+    known_tabs: HashMap<WindowKey, Vec<OpenTab>>,
+    /// index into `GROUP_COLORS`, for the groups that had open tabs
+    group_colors: HashMap<String, usize>,
+    /// just closed: their icons are still fading out
+    closed_tabs: Vec<ClosedTab>,
     shelf_expanded: bool,
     expanded_groups: HashSet<String>,
     history_limit: usize,
@@ -93,6 +103,8 @@ pub struct TablarView {
     reveal: Rc<Cell<bool>>,
     _debounce: Task<()>,
     _message_timer: Task<()>,
+    _clock: Task<()>,
+    _card_slide: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,7 +118,10 @@ impl TablarView {
             cx.new(|cx| InputState::new(window, cx).placeholder("describe this group"));
 
         let subscriptions = vec![
-            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&model, |this, _, cx| {
+                this.note_closed_tabs(cx);
+                cx.notify();
+            }),
             cx.subscribe_in(
                 &model,
                 window,
@@ -171,7 +186,11 @@ impl TablarView {
             selection: Vec::new(),
             panel: Panel::List,
             message: None,
-            browser_expanded: false,
+            open_window: None,
+            card_scroll: ScrollHandle::new(),
+            known_tabs: HashMap::new(),
+            group_colors: HashMap::new(),
+            closed_tabs: Vec::new(),
             shelf_expanded: false,
             expanded_groups: HashSet::new(),
             history_limit: HISTORY_PAGE,
@@ -185,6 +204,18 @@ impl TablarView {
             reveal: Rc::default(),
             _debounce: Task::ready(()),
             _message_timer: Task::ready(()),
+            // the cards say how many minutes ago their window was used
+            _clock: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(60))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }),
+            _card_slide: Task::ready(()),
             _subscriptions: subscriptions,
         };
         // the window may have been opened because the extension asked to curate pages
@@ -259,7 +290,7 @@ impl TablarView {
 
     fn on_open_page(&mut self, _: &OpenPage, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.cursor_page(cx) {
-            self.open_pages(vec![page.url], cx);
+            self.open_pages(vec![page.url], None, cx);
         }
     }
 
@@ -270,7 +301,7 @@ impl TablarView {
             .and_then(|id| self.model.read(cx).tablar().group(&id))
             .map(|group| group.pages.clone());
         if let Some(pages) = pages {
-            self.open_pages(pages, cx);
+            self.open_pages(pages, None, cx);
         }
     }
 
@@ -303,7 +334,7 @@ impl Render for TablarView {
         let searching = !self.query.trim().is_empty();
         let now = now_ms();
 
-        let browser = self.render_browser(tablar, now, cx);
+        let browser = self.render_browser(tablar, window.viewport_size().width, now, cx);
         let shelf_section = self.render_shelf(tablar, &shelf, searching, now, cx);
         let history_section = self.render_history(tablar, &history, searching, now, cx);
         let panel = self.render_panel(tablar, cx);
@@ -378,11 +409,8 @@ impl Render for TablarView {
             .when(self.cursor_visible, |d| {
                 d.on_action(cx.listener(Self::on_open_group))
             })
-            .when(tablar.is_connected(), |d| {
-                d.on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
-                    this.browser_expanded = !this.browser_expanded;
-                    cx.notify();
-                }))
+            .when(!tablar.open_windows().is_empty(), |d| {
+                d.on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| this.toggle_windows(cx)))
             })
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
             .relative()
@@ -391,31 +419,53 @@ impl Render for TablarView {
             .text_color(theme.foreground)
             .text_sm()
             .child(
-                div()
-                    .id("scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.page_scroll)
-                    .child(
-                        v_flex().child(browser).child(
+                v_flex().size_full().child(move_area()).child(
+                    div()
+                        .id("scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        // or else swiping over the browser cards would also scroll the page
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&self.page_scroll)
+                        .child(
                             v_flex()
                                 .px_5()
-                                .pt_5()
                                 // room to scroll the last group above the floating panel
                                 .pb(if panel.is_some() {
                                     px(PANEL_SPACE)
                                 } else {
                                     px(20.)
                                 })
+                                .child(browser)
                                 .child(div().key_context("Search").child(search))
                                 .child(shelf_section)
                                 .child(history_section),
                         ),
-                    ),
+                ),
             )
             .children(panel)
             .children(toast)
     }
+}
+
+/// Where the buttons to close, minimize and zoom the window are. The first one is above the
+/// left edge of the cards.
+pub const WINDOW_BUTTONS: Point<Pixels> = point(px(20.), px(10.));
+
+/// The margin at the top, with the buttons of the window. Moves the window like a title bar.
+fn move_area() -> Div {
+    div()
+        .flex_none()
+        // as much space below the buttons as above
+        .h(px(34.))
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+        })
 }
 
 impl TablarView {
@@ -423,7 +473,7 @@ impl TablarView {
     fn section_header(
         &self,
         title: &'static str,
-        toggle: Option<(&'static str, bool, &'static str)>,
+        (id, expanded, what): (&'static str, bool, &'static str),
         on_toggle: impl Fn(&mut Self) + 'static,
         cx: &Context<Self>,
     ) -> Div {
@@ -431,7 +481,7 @@ impl TablarView {
             .justify_between()
             .items_center()
             .child(section_title(title, cx))
-            .children(toggle.map(|(id, expanded, what)| {
+            .child(
                 Button::new(id)
                     .ghost()
                     .xsmall()
@@ -448,7 +498,7 @@ impl TablarView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         on_toggle(this);
                         cx.notify();
-                    }))
-            }))
+                    })),
+            )
     }
 }

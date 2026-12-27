@@ -4,7 +4,7 @@
 
 const APP = "ws://127.0.0.1:8083"
 
-// Chrome stops a service worker after 30s without activity, and messages count as activity.
+// Browsers stop the background script after 30s without activity.
 const PING_MS = 20_000
 
 /** @type {WebSocket | undefined} */
@@ -30,7 +30,10 @@ export function connect() {
   let ping
 
   ws.onopen = () => {
-    ping = setInterval(() => send({ type: "ping" }), PING_MS)
+    ping = setInterval(() => {
+      send({ type: "ping" }) // counts as activity in Chrome
+      chrome.runtime.getPlatformInfo() // Firefox only counts calls of its API
+    }, PING_MS)
     handlers.onOpen()
     waiting.forEach(send)
     waiting = []

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::*;
-use tablar_core::browser::OpenTab;
+use tablar_core::browser::{ConnectedBrowser, OpenTab};
 use tablar_core::{Effects, Tablar};
 
 use super::selection::Selected;
@@ -103,22 +103,60 @@ impl TablarView {
         }
     }
 
-    pub(super) fn open_pages(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
+    /// Without a browser, the pages open in the one used last.
+    pub(super) fn open_pages(
+        &mut self,
+        urls: Vec<String>,
+        browser: Option<&ConnectedBrowser>,
+        cx: &mut Context<Self>,
+    ) {
         let n = urls.len();
+        let place = browser.map_or("browser", |b| &b.name);
         self.command(
             cx,
-            Some(format!("Opened {n} web page{} in browser.", plural(n))),
-            |tablar| Ok(((), tablar.open_pages(urls))),
+            Some(format!("Opened {n} web page{} in {place}.", plural(n))),
+            |tablar| Ok(((), tablar.open_pages(urls, browser.map(|b| b.client)))),
         );
     }
 
-    pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) {
-        self.open_pages(self.selected_urls(), cx);
+    pub(super) fn open_selected(
+        &mut self,
+        browser: Option<&ConnectedBrowser>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_pages(self.selected_urls(), browser, cx);
         self.clear_selection(cx);
+    }
+
+    /// Reopens tabs of the list in another browser (see [`Tablar::move_tabs`]).
+    pub(super) fn move_tabs(
+        &mut self,
+        mut tabs: Vec<OpenTab>,
+        label: Option<String>,
+        to: &ConnectedBrowser,
+        cx: &mut Context<Self>,
+    ) {
+        // the list starts with the last one
+        tabs.reverse();
+        let n = tabs.len();
+        let message = format!("Moving {n} tab{} to {}…", plural(n), to.name);
+        self.command(cx, Some(message), |tablar| {
+            Ok(((), tablar.move_tabs(tabs, label, to.client)))
+        });
     }
 
     pub(super) fn shelve(&mut self, url: String, cx: &mut Context<Self>) {
         self.command(cx, None, |tablar| Ok(((), tablar.shelve(vec![url])?)));
+    }
+
+    pub(super) fn shelve_all(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
+        let n = urls.len();
+        let message = format!("Shelved {n} web page{}.", plural(n));
+        self.command(cx, Some(message), |tablar| Ok(((), tablar.shelve(urls)?)));
+    }
+
+    pub(super) fn show_tab(&mut self, tab: &OpenTab, cx: &mut Context<Self>) {
+        self.command(cx, None, |tablar| Ok(((), tablar.show_tab(tab))));
     }
 
     pub(super) fn close_tabs(&mut self, tabs: Vec<OpenTab>, cx: &mut Context<Self>) {

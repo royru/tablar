@@ -5,6 +5,13 @@
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArDBVXHwHk4BwwQWEI95vJ7nNW3dqkAnOG3/RuLP8cYtAaKeApS0woQ64Gq2PmUDqWv6d3j8y5KdZxEdsbrb+WG8ZBoE45t23BZEuHhcchI3dOsiEQvh5aZ9aiMbLGu+nWofYYw/TE1PIjp6AuI0piSGbMZo+rDRltv4jZJl/6d7sBVb7TC6gtWm0G2PwW0gSUhfu85tjiOhUlYhq8HiDWuhyBdJ0wtwv+MRiG6oAg5LRmARszOuFwdoEedWZLo6yZN4KD4nKLNp5tLOyuCtIFn/b2UuEem8FymctCeYAygW83USX6jW1hcidtwyeus0Y9MV7ThuGK4FgyHloOqbqHwIDAQAB",
   "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "tablar@royru.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["browsingActivity"] }
+    }
+  },
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",
@@ -14,7 +21,11 @@
   "permissions": ["tabs", "tabGroups", "webNavigation", "contextMenus", "alarms"],
   "background": {
     "service_worker": "background.js",
+    "scripts": ["background.js"],
     "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'"
   },
   "commands": {
     "shelve": {
