@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="600" alt="The Tablar window: open browser windows on top, then search, the shelf with single pages, and the history with groups of pages">
+  <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the history with groups of pages">
 </p>
 
 > [!WARNING]
