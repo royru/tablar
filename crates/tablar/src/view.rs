@@ -419,44 +419,46 @@ impl Render for TablarView {
             .text_color(theme.foreground)
             .text_sm()
             .child(
-                div()
-                    .id("scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    // or else swiping over the browser cards would also scroll the page
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&self.page_scroll)
-                    .child(
-                        v_flex()
-                            .px_5()
-                            .pt_5()
-                            // room to scroll the last group above the floating panel
-                            .pb(if panel.is_some() {
-                                px(PANEL_SPACE)
-                            } else {
-                                px(20.)
-                            })
-                            .child(browser)
-                            .child(div().key_context("Search").child(search))
-                            .child(shelf_section)
-                            .child(history_section),
-                    ),
+                v_flex().size_full().child(move_area()).child(
+                    div()
+                        .id("scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        // or else swiping over the browser cards would also scroll the page
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&self.page_scroll)
+                        .child(
+                            v_flex()
+                                .px_5()
+                                // room to scroll the last group above the floating panel
+                                .pb(if panel.is_some() {
+                                    px(PANEL_SPACE)
+                                } else {
+                                    px(20.)
+                                })
+                                .child(browser)
+                                .child(div().key_context("Search").child(search))
+                                .child(shelf_section)
+                                .child(history_section),
+                        ),
+                ),
             )
-            .child(move_area())
             .children(panel)
             .children(toast)
     }
 }
 
-/// The margin at the top, which moves the window like a title bar. The page scrolls below it.
+/// Where the buttons to close, minimize and zoom the window are. The first one is above the
+/// left edge of the cards.
+pub const WINDOW_BUTTONS: Point<Pixels> = point(px(20.), px(10.));
+
+/// The margin at the top, with the buttons of the window. Moves the window like a title bar.
 fn move_area() -> Div {
     div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h_5()
-        .block_mouse_except_scroll()
+        .flex_none()
+        // as much space below the buttons as above
+        .h(px(34.))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count == 2 {
                 window.titlebar_double_click();

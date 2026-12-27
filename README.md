@@ -103,9 +103,8 @@ It only talks to the Tablar app on the same Mac.
   an existing group, open, copy or remove them.
 * With several browsers connected, **open in…** lets you choose one. `↩` uses the browser that
   you used last.
-* The window has no title bar: drag it by its top edge, and close it with `⌘W` or minimize it
-  with `⌘M`. Closing the window keeps Tablar running for the extension; click the Dock icon or press
-  `⌘0` to reopen it. `⌘Q` quits.
+* Drag the window by its top edge. Closing it keeps Tablar running for the extension; click the
+  Dock icon or press `⌘0` to reopen it. `⌘Q` quits.
 
 | Shortcut | |
 | --- | --- |

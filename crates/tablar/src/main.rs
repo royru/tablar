@@ -201,9 +201,9 @@ fn window_options(width: f32, height: f32, cx: &App) -> WindowOptions {
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            // The window has none (see `open_main_window`), but without these options macOS
-            // would not let the user resize, close or minimize it.
+            // only its buttons are visible, in the margin above the browser cards
             appears_transparent: true,
+            traffic_light_position: Some(view::WINDOW_BUTTONS),
             ..Default::default()
         }),
         // the view has its own area to move the window
@@ -275,7 +275,6 @@ fn open_main_window(model: Entity<AppModel>, cx: &mut App) {
     let path = cx.global::<WindowPath>().0.clone();
     let options = restored_options(&path, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_native_titlebar_visibility(false);
         let view = cx.new(|cx| {
             remember_place(path, window, cx);
             TablarView::new(model, window, cx)
