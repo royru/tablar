@@ -17,3 +17,6 @@
 
 # Type checking for the browser extension
 node_modules/
+
+# The packed extension for Firefox
+*.xpi

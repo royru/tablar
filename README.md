@@ -5,6 +5,7 @@
 <h1 align="center">Tablar</h1>
 
 <p align="center">
+  <b>One shelf for all your browsers.</b><br>
   Collect web pages as you work, group them as topics emerge, and let go of the tab clutter.
 </p>
 
@@ -18,9 +19,11 @@
 > implementation and may not match its behavior.
 
 Tablar (Swiss German for a shelf board) consists of a native Mac app and a small extension for
-Chrome and other Chromium browsers (version 121 or newer). The app is written in Rust with
-[gpui](https://gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-kit).
+Chrome and other Chromium browsers (version 121 or newer) and for Firefox (140 or newer). The
+app is written in Rust with [gpui](https://gpui.rs) and
+[gpui-component](https://github.com/longbridge/gpui-kit).
 
+* **Work across browsers**: shelve a page in Chrome, pick it up in Firefox.
 * **Shelve** tabs you want to keep but don't need open, and close them.
 * **Group** pages that belong together, name the group, and reopen it as a whole.
 * **Search** everything you kept, and sort groups by when you last changed or used them.
@@ -51,17 +54,29 @@ Then:
 
 ### Browser extension
 
-Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**
-and choose the folder `extension/src`. Keep that folder: the browser loads the extension from
-there.
+Install it in every browser that you want to use with Tablar.
+
+**Chrome and other Chromium browsers:** open `chrome://extensions`, turn on **Developer mode**
+(top right), click **Load unpacked** and choose the folder `extension/src`. Keep that folder:
+the browser loads the extension from there.
+
+**Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and
+choose the file `extension/src/manifest.json`. Firefox removes it again when you quit, because
+the extension is not signed by Mozilla yet. Firefox Developer Edition can keep it:
+
+1. Pack the extension: `(cd extension/src && zip -r ../tablar.xpi .)`
+2. In `about:config`, set `xpinstall.signatures.required` to `false`.
+3. In `about:addons`, click the gear, then **Install Add-on From File…**, and choose
+   `extension/tablar.xpi`.
 
 The extension finds the app by itself, within 30 seconds after either of them starts. While
 they are connected, the context menu of web pages and links has a Tablar entry. If you select
 several tabs (`⌘`-click them), **Shelve** and **Group** take all of them.
 
-`⇧⌘S` shelves the current page or the selected tabs, and `⇧⌘K` groups all pages of the window.
-You can change these shortcuts, and add ones for the other actions, at
-`chrome://extensions/shortcuts`.
+`⇧⌘S` (in Firefox `⌃⇧S`) shelves the current page or the selected tabs, and `⇧⌘K` groups all
+pages of the window. You can change these shortcuts, and add ones for the other actions, at
+`chrome://extensions/shortcuts`, or in Firefox at `about:addons` with the gear and **Manage
+Extension Shortcuts**.
 
 The extension can read the addresses and titles of your tabs, but not the content of pages.
 It only talks to the Tablar app on the same Mac.

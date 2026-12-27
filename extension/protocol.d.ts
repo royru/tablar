@@ -26,7 +26,7 @@ export type ToApp =
   | { type: "shelve"; urls: string[] }
   /** Bring up Tablar with the pages selected, so that the user can group them. */
   | { type: "select"; urls: string[] }
-  /** Keeps the service worker alive. */
+  /** Keeps the background script alive. */
   | { type: "ping" }
 
 export type FromApp =

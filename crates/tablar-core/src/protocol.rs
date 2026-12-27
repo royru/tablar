@@ -3,7 +3,7 @@
 //! Every message is a JSON object with a `type`. Keep this in sync with
 //! `extension/protocol.d.ts`. The extension only reports what is there; everything
 //! that needs memory (visits, focus times, navigation trails) lives in the app, because
-//! the browser may stop and restart the extension's service worker at any time.
+//! the browser may stop and restart the extension's background script at any time.
 
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,7 @@ pub enum Inbound {
     Shelve { urls: Vec<String> },
     /// Bring up Tablar with the pages selected, so that the user can group them.
     Select { urls: Vec<String> },
-    /// Keeps the extension's service worker alive.
+    /// Keeps the extension's background script alive.
     Ping,
 }
 

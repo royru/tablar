@@ -19,8 +19,9 @@ The dev data folder is never the real one, and `cargo clean` deletes it.
 Dependencies are optimized even in dev builds (see `Cargo.toml`), so the debug app is
 responsive, and only our own crates are rebuilt after a change (about a second).
 
-After changing the extension, click its reload button on `chrome://extensions`. It needs no
-build step; Node.js is only used to check the types:
+After changing the extension, click its reload button on `chrome://extensions`, or in Firefox on
+`about:debugging#/runtime/this-firefox`. All browsers use the same files. There is no build
+step; Node.js is only used to check the types:
 
 ```sh
 cd extension && npm install && npm run check
@@ -58,8 +59,8 @@ Data flows in one direction:
   (sending messages, fetching favicons in the background) and notifies the views.
 * `TablarView` keeps only UI state: selection, filter, what is expanded, which title is
   being edited.
-* The extension keeps no state that matters, because Chrome may stop its service worker at any
-  time. It sends a snapshot of all windows and tabs after every change; the app works out
+* The extension keeps no state that matters, because browsers may stop its background script
+  at any time. It sends a snapshot of all windows and tabs after every change; the app works out
   visits, focus times and which search led to a page.
 
 ## Signing

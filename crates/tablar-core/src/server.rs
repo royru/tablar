@@ -100,15 +100,20 @@ pub fn spawn(port: u16) -> Result<(ServerHandle, EventReceiver<ServerEvent>)> {
 }
 
 /// Browsers let any website open a WebSocket to localhost, but always send the page's
-/// origin along. Only Tablar's own extension may connect; clients without an origin are
-/// not browsers (local scripts, tests).
+/// origin along. Only extensions may connect; clients without an origin are not browsers
+/// (local scripts, tests).
 ///
 /// The id follows from the `key` in `extension/src/manifest.json`, so it is the same in
-/// every browser and folder. The Chrome Web Store would assign another one.
+/// every Chromium browser and folder. The Chrome Web Store would assign another one.
 const EXTENSION_ORIGIN: &str = "chrome-extension://jhfglegkcplekjakigohfeelemoanain";
+/// Firefox gives extensions a random id in every profile, so there Tablar's extension can't
+/// be told from others. Websites can't have such an origin.
+const FIREFOX_ORIGIN: &str = "moz-extension://";
 
 fn origin_allowed(origin: Option<&[u8]>) -> bool {
-    origin.is_none_or(|o| o == EXTENSION_ORIGIN.as_bytes())
+    origin.is_none_or(|o| {
+        o == EXTENSION_ORIGIN.as_bytes() || o.starts_with(FIREFOX_ORIGIN.as_bytes())
+    })
 }
 
 #[allow(clippy::result_large_err)] // the signature is given by tungstenite
@@ -236,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn only_our_extension_may_connect_from_a_browser() {
+    fn websites_may_not_connect() {
         use tungstenite::client::IntoClientRequest;
 
         let port = free_port();
@@ -252,11 +257,13 @@ mod tests {
         };
 
         assert!(connect(EXTENSION_ORIGIN).is_ok());
+        assert!(connect("moz-extension://3c11559e-5c5b-460b-97f7-56bf55bdf901").is_ok());
         for origin in [
             "https://example.com",
             "http://localhost:3000",
             "null",
             "chrome-extension://abcdef",
+            "https://moz-extension.example.com",
         ] {
             match connect(origin) {
                 Err(tungstenite::Error::Http(r)) => assert_eq!(r.status(), StatusCode::FORBIDDEN),

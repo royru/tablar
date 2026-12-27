@@ -35,7 +35,7 @@ impl TablarView {
         let body = if !tablar.is_connected() {
             div()
                 .text_color(theme.muted_foreground)
-                .child("Start Chrome with the Tablar extension turned on.")
+                .child("Start a browser with the Tablar extension turned on.")
                 .into_any_element()
         } else if windows.is_empty() {
             div()
