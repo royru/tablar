@@ -14,11 +14,24 @@ pub struct OpenTab {
     pub tab_id: i64,
     pub url: String,
     pub title: String,
+    /// the one that its window shows
+    pub active: bool,
+}
+
+/// A browser whose extension is connected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedBrowser {
+    pub client: ClientId,
+    /// "Google Chrome"
+    pub full_name: String,
+    /// short, and different for each: "Chrome", "Firefox", "Firefox 2"
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenWindow {
-    pub browser_name: String,
+    pub browser: ConnectedBrowser,
+    pub window_id: i64,
     /// title of the active tab
     pub title: String,
     pub last_focused: Option<Millis>,
@@ -102,10 +115,46 @@ impl BrowserState {
         })
     }
 
+    /// In the order in which they connected.
+    pub fn browsers(&self) -> Vec<ConnectedBrowser> {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        self.browsers
+            .iter()
+            .map(|(client, browser)| {
+                let name = ["Google ", "Microsoft "]
+                    .iter()
+                    .find_map(|maker| browser.name.strip_prefix(maker))
+                    .unwrap_or(&browser.name);
+                // several profiles of one browser
+                let n = seen.entry(name).or_default();
+                *n += 1;
+                ConnectedBrowser {
+                    client: *client,
+                    full_name: browser.name.clone(),
+                    name: match *n {
+                        1 => name.to_owned(),
+                        n => format!("{name} {n}"),
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn full_name(&self, client: ClientId) -> Option<&str> {
+        self.browsers.get(&client).map(|b| b.name.as_str())
+    }
+
+    pub fn is_open_in(&self, client: ClientId, url: &str) -> bool {
+        self.browsers.get(&client).is_some_and(|b| {
+            let mut tabs = b.windows.iter().flat_map(|w| &w.tabs);
+            tabs.any(|t| t.url == url)
+        })
+    }
+
     /// Open windows, most recently focused first.
     pub fn windows(&self) -> Vec<OpenWindow> {
         let mut out = Vec::new();
-        for (client, browser) in &self.browsers {
+        for (connected, (client, browser)) in self.browsers().into_iter().zip(&self.browsers) {
             for w in &browser.windows {
                 let tabs: Vec<OpenTab> = w
                     .tabs
@@ -116,6 +165,7 @@ impl BrowserState {
                         tab_id: t.id,
                         url: t.url.clone(),
                         title: t.title.clone(),
+                        active: t.active,
                     })
                     .collect();
                 if tabs.is_empty() {
@@ -123,7 +173,8 @@ impl BrowserState {
                 }
                 let active = active_tab(w);
                 out.push(OpenWindow {
-                    browser_name: browser.name.clone(),
+                    browser: connected.clone(),
+                    window_id: w.id,
                     title: active.map(|t| t.title.clone()).unwrap_or_default(),
                     // not seen focused since the browser connected: ask the browser
                     last_focused: browser
@@ -326,6 +377,30 @@ mod tests {
         assert_eq!(b.disconnect(1), vec![]);
         assert_eq!(b.disconnect(2), vec![ended("b")]);
         assert!(!b.is_connected());
+    }
+
+    #[test]
+    fn browsers_have_short_and_different_names() {
+        let mut b = BrowserState::default();
+        let names = [
+            "Google Chrome",
+            "Firefox",
+            "Microsoft Edge",
+            "Google Chrome",
+        ];
+        for (client, name) in (1..).zip(names) {
+            let url = if client == 1 { "a" } else { "b" };
+            b.apply(
+                client,
+                name.into(),
+                vec![window(1, false, vec![tab(1, url, true)])],
+                0,
+            );
+        }
+        let names: Vec<_> = b.browsers().into_iter().map(|b| b.name).collect();
+        assert_eq!(names, ["Chrome", "Firefox", "Edge", "Chrome 2"]);
+        assert_eq!(b.windows().len(), 4);
+        assert!(b.is_open_in(1, "a") && !b.is_open_in(2, "a"));
     }
 
     #[test]

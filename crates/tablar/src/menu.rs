@@ -73,7 +73,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Sort by Usage", SortByUsage),
             MenuItem::action("Only Starred Groups", StarredOnly),
             MenuItem::separator(),
-            MenuItem::action("Expand or Minimize Browser", ToggleBrowser),
+            MenuItem::action("Show or Hide Tabs of Browser Window", ToggleBrowser),
             MenuItem::action("Expand or Minimize Shelf", ToggleShelf),
             MenuItem::separator(),
         ]),

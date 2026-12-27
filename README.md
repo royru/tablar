@@ -2,7 +2,7 @@
   <img src="crates/tablar/assets/icon.svg" width="128" alt="Tablar icon">
 </p>
 
-<h1 align="center">Tablar</h1>
+<h1 align="center">tablar</h1>
 
 <p align="center">
   <b>One shelf for all your browsers.</b><br>
@@ -23,7 +23,8 @@ Chrome and other Chromium browsers (version 121 or newer) and for Firefox (140 o
 app is written in Rust with [gpui](https://gpui.rs) and
 [gpui-component](https://github.com/longbridge/gpui-kit).
 
-* **Work across browsers**: shelve a page in Chrome, pick it up in Firefox.
+* **Work across browsers**: shelve a page in Chrome, pick it up in Firefox, or move a whole
+  window from one to the other.
 * **Shelve** tabs you want to keep but don't need open, and close them.
 * **Group** pages that belong together, name the group, and reopen it as a whole.
 * **Search** everything you kept, and sort groups by when you last changed or used them.
@@ -83,8 +84,15 @@ It only talks to the Tablar app on the same Mac.
 
 ## Using it
 
-* **Browser**: the windows and tabs of connected browsers. Click tabs to select them, or
-  hover over one to shelve or close it.
+* **Browser windows** are the cards at the top, with an icon for each tab, the rightmost first.
+  The window that you used last comes first; scroll sideways for more. Click an icon to jump to
+  that tab in its browser. A line under it means that the page is in one of your groups. If a
+  window has pages of several groups, there is a dot for each.
+* Click a card to see its tabs in a list below, sorted by group. **Close group** closes the
+  tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
+  that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it
+  or close it. **Move to…** reopens a group, or the whole window, in a new window of another
+  browser and then closes it in the first one.
 * **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
   section or with the extension's context menu.
 * **History**: curated groups, sorted by modification or by last use, or only starred
@@ -93,7 +101,10 @@ It only talks to the Tablar app on the same Mac.
   pages of a labelled group puts them into a tab group of the same name.
 * Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
   an existing group, open, copy or remove them.
-* Closing the window keeps Tablar running for the extension; click the Dock icon or press
+* With several browsers connected, **open in…** lets you choose one. `↩` uses the browser that
+  you used last.
+* The window has no title bar: drag it by its top edge, and close it with `⌘W` or minimize it
+  with `⌘M`. Closing the window keeps Tablar running for the extension; click the Dock icon or press
   `⌘0` to reopen it. `⌘Q` quits.
 
 | Shortcut | |

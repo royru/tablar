@@ -1,7 +1,8 @@
 use crate::model::Millis;
 use chrono::{Datelike, Local, TimeZone};
 
-const HOUR: Millis = 60 * 60 * 1000;
+const MINUTE: Millis = 60 * 1000;
+const HOUR: Millis = 60 * MINUTE;
 const DAY: Millis = 24 * HOUR;
 
 /// Coarse "how long ago" bucket.
@@ -24,6 +25,17 @@ pub fn time_label(ts: Millis, now: Millis) -> String {
     match Local.timestamp_millis_opt(ts).single() {
         Some(dt) => dt.format("%b %Y").to_string(),
         None => String::new(),
+    }
+}
+
+/// `now`, `12 min ago`, `3 hours ago`, and then the day as in [`date_label`].
+pub fn ago_label(ts: Millis, now: Millis) -> String {
+    match now - ts {
+        age if age < MINUTE => "now".to_owned(),
+        age if age < HOUR => format!("{} min ago", age / MINUTE),
+        age if age < 2 * HOUR => "1 hour ago".to_owned(),
+        age if age < 12 * HOUR => format!("{} hours ago", age / HOUR),
+        _ => date_label(ts, now),
     }
 }
 
@@ -62,6 +74,20 @@ mod tests {
         // older than 4 weeks: month and year
         let label = time_label(now - 100 * DAY, now);
         assert!(label.ends_with("2023"), "{label}");
+    }
+
+    #[test]
+    fn recent_times_are_precise() {
+        let now = 1_700_000_000_000;
+        assert_eq!(ago_label(now - 59_000, now), "now");
+        assert_eq!(ago_label(now + 1000, now), "now");
+        assert_eq!(ago_label(now - 12 * MINUTE, now), "12 min ago");
+        assert_eq!(ago_label(now - 119 * MINUTE, now), "1 hour ago");
+        assert_eq!(ago_label(now - 5 * HOUR, now), "5 hours ago");
+        assert_eq!(
+            ago_label(now - 9 * DAY, now),
+            date_label(now - 9 * DAY, now)
+        );
     }
 
     #[test]

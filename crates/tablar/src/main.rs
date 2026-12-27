@@ -5,6 +5,7 @@ mod favicons;
 mod logging;
 mod menu;
 mod model;
+mod platform;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -200,10 +201,13 @@ fn window_options(width: f32, height: f32, cx: &App) -> WindowOptions {
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            // the menu bar and the Dock already say which app this is
-            title: None,
+            // The window has none (see `open_main_window`), but without these options macOS
+            // would not let the user resize, close or minimize it.
+            appears_transparent: true,
             ..Default::default()
         }),
+        // the view has its own area to move the window
+        app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(480.), px(400.))),
         ..Default::default()
     }
@@ -246,14 +250,12 @@ fn remember_place(path: PathBuf, window: &mut Window, cx: &mut Context<TablarVie
         let Some(display) = window.display(cx).and_then(|d| display_key(&*d)) else {
             return;
         };
-        // a new window gets the size without the title bar, which `bounds` includes
-        let size = window.viewport_size();
         let place = WindowPlace {
             display,
             x: bounds.origin.x.into(),
             y: bounds.origin.y.into(),
-            width: size.width.into(),
-            height: size.height.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
         };
         let path = path.clone();
         _save = cx.background_spawn({
@@ -273,6 +275,7 @@ fn open_main_window(model: Entity<AppModel>, cx: &mut App) {
     let path = cx.global::<WindowPath>().0.clone();
     let options = restored_options(&path, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_native_titlebar_visibility(false);
         let view = cx.new(|cx| {
             remember_place(path, window, cx);
             TablarView::new(model, window, cx)

@@ -3,6 +3,7 @@
 use gpui_kit::*;
 use tablar_core::{Group, Tablar, search};
 
+use super::browser::{listed_windows, window_key};
 use super::row::{group_row_id, shelf_row_id, tab_row_id};
 use super::{Filter, Panel, ROW_LIMIT, TablarView};
 
@@ -112,16 +113,18 @@ impl TablarView {
     /// All page rows on the screen or a scroll away, from top to bottom.
     pub(super) fn visible_rows(&self, tablar: &Tablar) -> Vec<RowRef> {
         let mut rows = Vec::new();
-        if self.browser_expanded {
-            for (ix, window) in tablar.open_windows().into_iter().enumerate() {
-                rows.extend(window.tabs.into_iter().map(|tab| RowRef {
-                    id: tab_row_id(ix, &tab),
-                    page: Selected {
-                        group_id: None,
-                        url: tab.url,
-                    },
-                }));
+        for window in listed_windows(tablar) {
+            if self.open_window != Some(window_key(&window)) {
+                continue;
             }
+            let sections = tablar.sections(window.tabs).into_iter();
+            rows.extend(sections.flat_map(|(_, tabs)| tabs).map(|tab| RowRef {
+                id: tab_row_id(&tab),
+                page: Selected {
+                    group_id: None,
+                    url: tab.url,
+                },
+            }));
         }
         let mut add = |group: &Group, urls: Vec<String>, row_id: fn(&str, &str) -> String| {
             rows.extend(urls.into_iter().map(|url| RowRef {

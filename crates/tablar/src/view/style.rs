@@ -3,12 +3,15 @@
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::*;
-use tablar_core::search;
+use tablar_core::{Group, search};
 
 pub(super) const SELECTED: u32 = 0xffea4c;
 pub(super) const OPEN: u32 = 0x58c15e;
 /// Yellow looks brighter than the other colors, so its backgrounds are fainter.
 pub(super) const SELECTED_FILL: f32 = 0.1;
+/// Tell the curated groups of open tabs apart. No yellow or green, which mean something else.
+pub(super) const GROUP_COLORS: [u32; 6] =
+    [0xd8bd96, 0x8fb4e0, 0xe09aa8, 0xb9a2e6, 0x7cc5c0, 0xdb8f6c];
 /// Shelf and selection panel are cards in a warm grey, with darker rows.
 pub(super) const CARD: u32 = 0x262421;
 pub(super) const CARD_BORDER: u32 = 0x383531;
@@ -50,7 +53,7 @@ impl Toned for Button {
 }
 
 /// The small buttons revealed when hovering a row.
-pub(super) fn action_button(id: String, label: &'static str, cx: &App) -> Button {
+pub(super) fn action_button(id: String, label: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(SharedString::from(id))
         .xsmall()
         .label(label)
@@ -80,6 +83,26 @@ pub(super) fn badge(text: &'static str, color: u32) -> impl IntoElement {
         .text_color(rgb(color))
         .bg(rgb(color).opacity(fill))
         .child(text)
+}
+
+/// The name of a curated group in its color.
+pub(super) fn group_tag(group: &Group, color: u32) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .px_2()
+        .rounded_full()
+        .text_xs()
+        .text_color(rgb(color))
+        .bg(rgb(color).opacity(0.12))
+        .child(group_name(group))
+}
+
+pub(super) fn group_name(group: &Group) -> String {
+    match group.label.as_str() {
+        "" => "group without a name".to_owned(),
+        label => label.to_owned(),
+    }
 }
 
 pub(super) fn kbd(text: &'static str, cx: &App) -> impl IntoElement {

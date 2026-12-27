@@ -39,6 +39,8 @@ function onMessage(message) {
       return openTabs(message)
     case "close-tabs":
       return closeTabs(message.tabs)
+    case "show-tab":
+      return showTab(message.id)
   }
 }
 
@@ -190,15 +192,17 @@ chrome.runtime.onInstalled.addListener(async () => {
 // ---- requests from the app -------------------------------------------------
 
 /** @param {Extract<FromApp, { type: "open-tabs" }>} request */
-async function openTabs({ urls, label, newWindow }) {
+async function openTabs({ urls, label, newWindow, request }) {
   const window = newWindow
     ? undefined
     : await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined)
   if (!window) {
     // Firefox opens none of them if there is one that it does not allow, like a settings page
-    const created = await chrome.windows
-      .create({ url: urls })
-      .catch(() => chrome.windows.create({ url: urls.filter(url => /^https?:/.test(url)) }))
+    const created = await chrome.windows.create({ url: urls }).catch(() => {
+      urls = urls.filter(url => /^https?:/.test(url))
+      return urls.length ? chrome.windows.create({ url: urls }) : undefined
+    })
+    if (request !== undefined) send({ type: "opened", request, urls: created ? urls : [] })
     if (label) await groupTabs(created?.tabs ?? [], label)
     return
   }
@@ -249,4 +253,10 @@ async function closeTabs(tabs) {
     const tab = await chrome.tabs.get(id).catch(() => undefined)
     if (tab && urlOf(tab) === url) await chrome.tabs.remove(id)
   }
+}
+
+/** @param {number} id */
+async function showTab(id) {
+  const tab = await chrome.tabs.update(id, { active: true }).catch(() => undefined) // just closed
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true })
 }

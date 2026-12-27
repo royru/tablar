@@ -26,11 +26,15 @@ export type ToApp =
   | { type: "shelve"; urls: string[] }
   /** Bring up Tablar with the pages selected, so that the user can group them. */
   | { type: "select"; urls: string[] }
+  /** The answer to `open-tabs` with a `request`: the pages that could be opened. */
+  | { type: "opened"; request: number; urls: string[] }
   /** Keeps the background script alive. */
   | { type: "ping" }
 
 export type FromApp =
   /** With a label, the tabs go into a tab group of that name. */
-  | { type: "open-tabs"; urls: string[]; label?: string; newWindow: boolean }
+  | { type: "open-tabs"; urls: string[]; label?: string; newWindow: boolean; request?: number }
   /** Tabs that no longer show `url` are left open. */
   | { type: "close-tabs"; tabs: { id: number; url: string }[] }
+  /** Switch to a tab and put its window on top. */
+  | { type: "show-tab"; id: number }

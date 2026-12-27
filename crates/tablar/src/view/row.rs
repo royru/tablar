@@ -8,6 +8,7 @@ use tablar_core::browser::OpenTab;
 use tablar_core::{Group, Tablar, urls};
 
 use super::TablarView;
+use super::browser::open_choices;
 use super::panel::PANEL_SPACE;
 use super::scroll::scroll_into;
 use super::selection::Selected;
@@ -35,6 +36,8 @@ pub(super) struct Row {
     pub(super) title: String,
     pub(super) border: bool,
     pub(super) actions: Vec<AnyElement>,
+    /// shown after the title
+    pub(super) tags: Vec<AnyElement>,
 }
 
 impl Row {
@@ -55,14 +58,15 @@ impl Row {
             title,
             border: true,
             actions: Vec::new(),
+            tags: Vec::new(),
         }
     }
 }
 
 // The ids of page rows. A page can be in several places, so they say where it is.
 
-pub(super) fn tab_row_id(window_ix: usize, tab: &OpenTab) -> String {
-    format!("w{window_ix}-t{}", tab.tab_id)
+pub(super) fn tab_row_id(tab: &OpenTab) -> String {
+    format!("tab-{}-{}", tab.client, tab.tab_id)
 }
 
 pub(super) fn shelf_row_id(group_id: &str, url: &str) -> String {
@@ -111,6 +115,25 @@ impl Render for DragLabel {
 }
 
 impl TablarView {
+    pub(super) fn render_favicon(&mut self, tablar: &Tablar, url: &str, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let globe = move || {
+            Icon::new(IconName::Globe)
+                .small()
+                .text_color(muted)
+                .into_any_element()
+        };
+        match tablar.favicon(url).and_then(|f| self.favicons.get(&f)) {
+            // some favicons are valid for browsers but not for gpui's decoder
+            Some(image) => img(image)
+                .size_4()
+                .flex_none()
+                .with_fallback(globe)
+                .into_any_element(),
+            None => globe(),
+        }
+    }
+
     /// A one-line page row: favicon | title | URL. Badges are dots that turn
     /// into labels on hover, next to the row's actions. Clicking toggles selection.
     pub(super) fn render_row(
@@ -136,44 +159,40 @@ impl TablarView {
         } else {
             (transparent_black(), theme.list_hover)
         };
-        let muted = theme.muted_foreground;
-        let globe = move || {
-            Icon::new(IconName::Globe)
-                .small()
-                .text_color(muted)
-                .into_any_element()
-        };
-        let icon: AnyElement = match tablar
-            .favicon(&row.page.url)
-            .and_then(|f| self.favicons.get(&f))
-        {
-            // some favicons are valid for browsers but not for gpui's decoder
-            Some(image) => img(image)
-                .size_4()
-                .flex_none()
-                .with_fallback(globe)
-                .into_any_element(),
-            None => globe(),
-        };
+        let icon = self.render_favicon(tablar, &row.page.url, cx);
 
         if show_url {
-            let page = row.page.url.clone();
-            let action = if open {
-                action_button(format!("{}-close", row.id), "close tab", cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_pages(std::slice::from_ref(&page), cx);
-                    },
-                ))
-            } else {
-                action_button(format!("{}-open", row.id), "open tab", cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_pages(vec![page.clone()], cx);
-                    },
-                ))
-            };
-            row.actions.insert(0, action.into_any_element());
+            let mut actions = Vec::new();
+            if open {
+                let page = row.page.url.clone();
+                actions.push(
+                    action_button(format!("{}-close", row.id), "close tab", cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_pages(std::slice::from_ref(&page), cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            for (browser, label) in open_choices(tablar, 1) {
+                // with one browser there is a choice between opening and closing
+                if browser
+                    .as_ref()
+                    .map_or(open, |b| tablar.is_open_in(b.client, &row.page.url))
+                {
+                    continue;
+                }
+                let page = row.page.url.clone();
+                actions.push(
+                    action_button(format!("{}-{label}", row.id), label, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_pages(vec![page.clone()], browser.as_ref(), cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            row.actions.splice(0..0, actions);
         }
 
         let mut badges: Vec<(&'static str, u32)> = Vec::new();
@@ -250,6 +269,18 @@ impl TablarView {
                     .h_full()
                     .items_center()
                     .child(cell(row.title).when(show_url, |c| c.border_r_1().border_color(line)))
+                    .when(!row.tags.is_empty(), |r| {
+                        r.child(
+                            h_flex()
+                                .flex_none()
+                                .max_w(relative(0.5))
+                                .gap_1()
+                                .pl_2()
+                                // next to the dot of selected rows
+                                .pr(px(if selected { 24. } else { 6. }))
+                                .children(row.tags),
+                        )
+                    })
                     .when(show_url, |r| {
                         r.child(cell(url).text_color(theme.muted_foreground))
                     }),

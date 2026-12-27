@@ -296,6 +296,7 @@ mod tests {
                 urls: vec!["u".into()],
                 label: None,
                 new_window: false,
+                request: None,
             },
         );
         let reply = client.read().unwrap();
@@ -332,6 +333,7 @@ mod tests {
             urls: vec![],
             label: None,
             new_window: false,
+            request: None,
         };
 
         // nobody was active yet: the latest connection, and only that one

@@ -50,6 +50,8 @@ pub enum Inbound {
     Shelve { urls: Vec<String> },
     /// Bring up Tablar with the pages selected, so that the user can group them.
     Select { urls: Vec<String> },
+    /// The answer to `OpenTabs` with a `request`: the pages that the browser could open.
+    Opened { request: u64, urls: Vec<String> },
     /// Keeps the extension's background script alive.
     Ping,
 }
@@ -60,7 +62,7 @@ impl Inbound {
         match self {
             Inbound::Browser { windows, .. } => windows.iter().any(|w| w.focused),
             Inbound::Shelve { .. } | Inbound::Select { .. } => true,
-            Inbound::Navigation { .. } | Inbound::Ping => false,
+            Inbound::Navigation { .. } | Inbound::Opened { .. } | Inbound::Ping => false,
         }
     }
 }
@@ -86,9 +88,16 @@ pub enum Outbound {
         #[serde(skip_serializing_if = "Option::is_none")]
         label: Option<String>,
         new_window: bool,
+        /// asks for an `Opened` message with the same number
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<u64>,
     },
     CloseTabs {
         tabs: Vec<TabRef>,
+    },
+    /// Switch to a tab and put its window on top.
+    ShowTab {
+        id: i64,
     },
 }
 
@@ -145,6 +154,13 @@ mod tests {
             parse(json!({"type": "select", "urls": []})).unwrap(),
             Inbound::Select { urls: vec![] }
         );
+        assert_eq!(
+            parse(json!({"type": "opened", "request": 1, "urls": ["u"]})).unwrap(),
+            Inbound::Opened {
+                request: 1,
+                urls: vec!["u".into()]
+            }
+        );
         assert_eq!(parse(json!({"type": "ping"})).unwrap(), Inbound::Ping);
         assert!(parse(json!({"endpoint": "event", "data": {}})).is_err());
     }
@@ -155,10 +171,12 @@ mod tests {
             serde_json::to_value(Outbound::OpenTabs {
                 urls: vec!["https://a.com".into()],
                 label: Some("trip".into()),
-                new_window: true
+                new_window: true,
+                request: Some(1),
             })
             .unwrap(),
-            json!({"type": "open-tabs", "urls": ["https://a.com"], "label": "trip", "newWindow": true})
+            json!({"type": "open-tabs", "urls": ["https://a.com"], "label": "trip",
+                   "newWindow": true, "request": 1})
         );
         assert_eq!(
             serde_json::to_value(Outbound::CloseTabs {
@@ -169,6 +187,10 @@ mod tests {
             })
             .unwrap(),
             json!({"type": "close-tabs", "tabs": [{"id": 3, "url": "u"}]})
+        );
+        assert_eq!(
+            serde_json::to_value(Outbound::ShowTab { id: 3 }).unwrap(),
+            json!({"type": "show-tab", "id": 3})
         );
     }
 }

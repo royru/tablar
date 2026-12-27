@@ -8,6 +8,7 @@ use gpui_kit::*;
 use tablar_core::timefmt::date_label;
 use tablar_core::{Group, Tablar};
 
+use super::browser::open_choices;
 use super::row::{DraggedPage, Place, Row, group_row_id};
 use super::selection::Selected;
 use super::style::{SELECTED, Tone, Toned, highlighted, plural, section_title};
@@ -225,12 +226,16 @@ impl TablarView {
                 .label("add selected")
                 .on_click(cx.listener(move |this, _, _, cx| this.add_selected_to(gid.clone(), cx)))
         });
-        let urls = group.pages.clone();
-        let open = Button::new(SharedString::from(format!("open-{id}")))
-            .small()
-            .toned(Tone::Quiet, cx)
-            .label(format!("open tab{}", plural(n)))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_pages(urls.clone(), cx)));
+        let open = open_choices(tablar, n).into_iter().map(|(browser, label)| {
+            let urls = group.pages.clone();
+            Button::new(SharedString::from(format!("{label}-{id}")))
+                .small()
+                .toned(Tone::Quiet, cx)
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_pages(urls.clone(), browser.as_ref(), cx)
+                }))
+        });
         let pages: Vec<Selected> = group
             .pages
             .iter()
@@ -268,7 +273,7 @@ impl TablarView {
                     b.opacity(0.)
                         .group_hover(hover_group.clone(), |s| s.opacity(1.))
                 })
-                .child(open)
+                .children(open)
                 .child(select)
                 .children(close)
                 .child(div().flex_1())

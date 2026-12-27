@@ -4,6 +4,7 @@ use gpui_kit::{
     VisualTestContext, point, px, size,
 };
 use tablar_core::config::Config;
+use tablar_core::protocol::{Inbound, Tab, Window};
 use tablar_core::store::Store;
 use tablar_core::{Tablar, server};
 
@@ -134,13 +135,13 @@ fn only_actions_on_the_selection_clear_it(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| {
         let id = view.model.read(cx).tablar().groups()[0].id.clone();
         let url = |name: &str| format!("https://{name}.com");
-        view.open_pages(vec![url("x")], cx);
+        view.open_pages(vec![url("x")], None, cx);
         assert_eq!(names(&view.selected_urls()), "a b");
         view.show_message("error", true, cx);
         assert_eq!(names(&view.selected_urls()), "a b");
         view.remove_pages(vec![(id, url("a"))], cx);
         assert_eq!(names(&view.selected_urls()), "b", "a is gone");
-        view.open_selected(cx);
+        view.open_selected(None, cx);
         assert!(view.selection.is_empty() && view.message.is_some());
     });
 }
@@ -171,7 +172,7 @@ fn removing_a_group_can_be_undone(cx: &mut TestAppContext) {
 
     // opening pages changes nothing that could be undone
     view.update(cx, |view, cx| {
-        view.open_pages(vec!["https://x.com".into()], cx)
+        view.open_pages(vec!["https://x.com".into()], None, cx)
     });
     assert!(!offers_undo(cx));
 
@@ -293,4 +294,127 @@ fn scrolling_the_shelf_does_not_scroll_the_window(cx: &mut TestAppContext) {
     std::thread::sleep(NestedScroll::GESTURE_GAP * 2);
     scroll(cx, px(-50.));
     assert_eq!(shelf(cx).bounds().top(), top - px(50.));
+}
+
+#[gpui_kit::test]
+fn one_window_shows_its_tabs(cx: &mut TestAppContext) {
+    let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+    for (client, name, page) in [(1, "Google Chrome", "a"), (2, "Firefox", "b")] {
+        let tab = Tab {
+            id: 1,
+            url: format!("https://{page}.com"),
+            active: true,
+            ..Default::default()
+        };
+        let windows = vec![Window {
+            id: 1,
+            focused: false,
+            tabs: vec![tab],
+        }];
+        let name = name.into();
+        tablar
+            .handle_message(client, Inbound::Browser { name, windows })
+            .unwrap();
+    }
+    let (view, cx) = open_view(tablar, cx);
+    let rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let rows = view.visible_rows(view.model.read(cx).tablar());
+            rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+        })
+    };
+    let click = |cx: &mut VisualTestContext, card: &'static str| {
+        let position = cx.debug_bounds(card).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+    };
+    assert!(rows(cx).is_empty());
+    click(cx, "window-2-1");
+    assert_eq!(rows(cx), ["tab-2-1"]);
+    let card = cx.debug_bounds("window-2-1").unwrap();
+    click(cx, "window-1-1");
+    assert_eq!(rows(cx), ["tab-1-1"], "instead of the other window");
+    assert_eq!(cx.debug_bounds("window-2-1"), Some(card), "nothing moves");
+    click(cx, "window-1-1");
+    assert!(rows(cx).is_empty());
+    for shown in [1, 0] {
+        view.update(cx, |view, cx| view.toggle_windows(cx));
+        assert_eq!(rows(cx).len(), shown);
+    }
+}
+
+#[gpui_kit::test]
+fn window_cards_scroll_sideways(cx: &mut TestAppContext) {
+    let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+    let windows = (1..=4)
+        .map(|id| Window {
+            id,
+            focused: false,
+            tabs: vec![Tab {
+                id,
+                url: format!("https://{id}.com"),
+                ..Default::default()
+            }],
+        })
+        .collect();
+    let name = "Firefox".into();
+    tablar
+        .handle_message(1, Inbound::Browser { name, windows })
+        .unwrap();
+    let (_, cx) = open_view(tablar, cx);
+    let cards = ["window-1-1", "window-1-2", "window-1-3", "window-1-4"];
+    let left = |cx: &mut VisualTestContext| {
+        let mut all = cards.map(|card| cx.debug_bounds(card).unwrap().left());
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        all
+    };
+    let before = left(cx);
+    let width = cx.debug_bounds("window-1-1").unwrap().size.width;
+    let visible = (px(760.) - before[2]) / width;
+    assert!((0.45..0.55).contains(&visible), "half of the third card");
+
+    let swipe = |cx: &mut VisualTestContext, x: f32, y: f32| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(60.)),
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let top = cx.debug_bounds("window-1-1").unwrap().top();
+    swipe(cx, -50., 0.);
+    assert_eq!(left(cx)[0], before[0] - px(50.));
+    assert_eq!(cx.debug_bounds("window-1-1").unwrap().top(), top);
+    swipe(cx, 0., -30.);
+    assert_eq!(
+        left(cx)[0],
+        before[0] - px(50.),
+        "up and down is for the page"
+    );
+}
+
+#[gpui_kit::test]
+fn the_rightmost_tab_is_listed_first(cx: &mut TestAppContext) {
+    let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+    let tabs = (1..=3).map(|id| Tab {
+        id,
+        url: format!("https://{id}.com"),
+        ..Default::default()
+    });
+    let windows = vec![Window {
+        id: 1,
+        focused: false,
+        tabs: tabs.collect(),
+    }];
+    let name = "Firefox".into();
+    tablar
+        .handle_message(1, Inbound::Browser { name, windows })
+        .unwrap();
+    let (view, cx) = open_view(tablar, cx);
+    view.update(cx, |view, cx| view.toggle_windows(cx));
+    cx.run_until_parked();
+    let rows = view.read_with(cx, |view, cx| {
+        let rows = view.visible_rows(view.model.read(cx).tablar());
+        rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+    });
+    assert_eq!(rows, ["tab-1-3", "tab-1-2", "tab-1-1"]);
 }
