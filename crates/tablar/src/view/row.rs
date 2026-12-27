@@ -205,13 +205,21 @@ impl TablarView {
 
         let hover_group = SharedString::from(format!("row-{}", row.id));
         let words = &self.words;
-        let cell = |text: String| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .px(px(5.))
-                .truncate()
-                .child(highlighted(text, words, cx))
+        // the padding is inside, so that the columns are equally wide with and without dots
+        let cell = |text: String, dots: usize| {
+            div().flex_1().min_w_0().px(px(5.)).child(
+                div()
+                    .when(dots > 0, |text| text.pr(px(dots as f32 * 18. + 1.)))
+                    .truncate()
+                    .child(highlighted(text, words, cx)),
+            )
+        };
+        // the last text ends before the dots
+        let dots = badges.len();
+        let title_dots = if show_url || !row.tags.is_empty() {
+            0
+        } else {
+            dots
         };
         let url = urls::without_protocol(&row.page.url).to_owned();
         let dragged = DraggedPage {
@@ -268,7 +276,10 @@ impl TablarView {
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .child(cell(row.title).when(show_url, |c| c.border_r_1().border_color(line)))
+                    .child(
+                        cell(row.title, title_dots)
+                            .when(show_url, |c| c.border_r_1().border_color(line)),
+                    )
                     .when(!row.tags.is_empty(), |r| {
                         r.child(
                             h_flex()
@@ -282,7 +293,7 @@ impl TablarView {
                         )
                     })
                     .when(show_url, |r| {
-                        r.child(cell(url).text_color(theme.muted_foreground))
+                        r.child(cell(url, dots).text_color(theme.muted_foreground))
                     }),
             )
             // badge dots, hidden while hovering
