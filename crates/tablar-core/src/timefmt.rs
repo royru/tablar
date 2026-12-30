@@ -1,20 +1,21 @@
 use crate::model::Millis;
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
 
 const MINUTE: Millis = 60 * 1000;
 const HOUR: Millis = 60 * MINUTE;
 const DAY: Millis = 24 * HOUR;
 
-/// Coarse "how long ago" bucket.
+/// Coarse "how long ago" bucket, short enough for a narrow column: `48 h` for the last 48
+/// hours, up to `4 weeks`, and then the month as in [`short_date`].
 pub fn time_label(ts: Millis, now: Millis) -> String {
     let windows = [
-        ("last hour", HOUR),
-        ("last 4 hours", 4 * HOUR),
-        ("last 24 hours", DAY),
-        ("last 48 hours", 2 * DAY),
-        ("last 7 days", 7 * DAY),
-        ("last 14 days", 14 * DAY),
-        ("last 4 weeks", 28 * DAY),
+        ("1 h", HOUR),
+        ("4 h", 4 * HOUR),
+        ("24 h", DAY),
+        ("48 h", 2 * DAY),
+        ("7 days", 7 * DAY),
+        ("14 days", 14 * DAY),
+        ("4 weeks", 28 * DAY),
     ];
     let age = now - ts;
     for (label, span) in windows {
@@ -22,10 +23,36 @@ pub fn time_label(ts: Millis, now: Millis) -> String {
             return label.to_owned();
         }
     }
-    match Local.timestamp_millis_opt(ts).single() {
-        Some(dt) => dt.format("%b %Y").to_string(),
-        None => String::new(),
+    match (local_day(ts), local_day(now)) {
+        (Some(date), Some(today)) => month_label(date, today),
+        _ => String::new(),
     }
+}
+
+/// `today`, `19 Mar`, or `Mar ’24` if it was in another year.
+pub fn short_date(ts: Millis, now: Millis) -> String {
+    match (local_day(ts), local_day(now)) {
+        (Some(date), Some(today)) if date == today => "today".to_owned(),
+        (Some(date), Some(today)) if date.year() == today.year() => {
+            date.format("%-d %b").to_string()
+        }
+        (Some(date), Some(today)) => month_label(date, today),
+        _ => String::new(),
+    }
+}
+
+fn month_label(date: NaiveDate, today: NaiveDate) -> String {
+    let format = if date.year() == today.year() {
+        "%b"
+    } else {
+        "%b ’%y"
+    };
+    date.format(format).to_string()
+}
+
+fn local_day(ts: Millis) -> Option<NaiveDate> {
+    let time = Local.timestamp_millis_opt(ts).single()?;
+    Some(time.date_naive())
 }
 
 /// `now`, `12 min ago`, `3 hours ago`, and then the day as in [`date_label`].
@@ -41,13 +68,7 @@ pub fn ago_label(ts: Millis, now: Millis) -> String {
 
 /// `today`, `yesterday`, `19 Mar`, or `19 Mar 2024` if it was in another year.
 pub fn date_label(ts: Millis, now: Millis) -> String {
-    let day = |ts| {
-        Local
-            .timestamp_millis_opt(ts)
-            .single()
-            .map(|dt| dt.date_naive())
-    };
-    let (Some(date), Some(today)) = (day(ts), day(now)) else {
+    let (Some(date), Some(today)) = (local_day(ts), local_day(now)) else {
         return String::new();
     };
     if date == today {
@@ -68,12 +89,12 @@ mod tests {
     #[test]
     fn buckets_recent_times() {
         let now = 1_700_000_000_000;
-        assert_eq!(time_label(now - 1000, now), "last hour");
-        assert_eq!(time_label(now - 3 * HOUR, now), "last 4 hours");
-        assert_eq!(time_label(now - 20 * DAY, now), "last 4 weeks");
-        // older than 4 weeks: month and year
-        let label = time_label(now - 100 * DAY, now);
-        assert!(label.ends_with("2023"), "{label}");
+        assert_eq!(time_label(now - 1000, now), "1 h");
+        assert_eq!(time_label(now - 3 * HOUR, now), "4 h");
+        assert_eq!(time_label(now - 20 * DAY, now), "4 weeks");
+        // older than 4 weeks: the month
+        assert_eq!(time_label(now - 100 * DAY, now), "Aug");
+        assert_eq!(time_label(now - 400 * DAY, now), "Oct ’22");
     }
 
     #[test]
@@ -104,5 +125,9 @@ mod tests {
         assert_eq!(date_label(at(2026, 12, 25, 23), now), "yesterday");
         assert_eq!(date_label(at(2026, 3, 9, 12), now), "9 Mar");
         assert_eq!(date_label(at(2025, 12, 31, 12), now), "31 Dec 2025");
+
+        assert_eq!(short_date(at(2026, 12, 26, 1), now), "today");
+        assert_eq!(short_date(at(2026, 12, 25, 23), now), "25 Dec");
+        assert_eq!(short_date(at(2025, 12, 31, 12), now), "Dec ’25");
     }
 }

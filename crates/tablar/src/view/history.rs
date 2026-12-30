@@ -1,18 +1,21 @@
-//! The history section: curated groups.
+//! The history section: curated groups. Its heading is the choice of what to show.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tablar_core::timefmt::date_label;
+use tablar_core::timefmt::{date_label, short_date};
 use tablar_core::{Group, Tablar};
 
 use super::browser::open_choices;
 use super::row::{DraggedPage, Place, Row, group_row_id};
 use super::selection::Selected;
-use super::style::{SELECTED, Tone, Toned, highlighted, plural, section_title};
+use super::style::{Tone, Toned, bar_button, button_bar, dated, heading, highlighted, plural};
+use super::tile::TILE_SIZE;
 use super::{Filter, HISTORY_PAGE, ROW_LIMIT, TablarView};
+use crate::theme::{MEDIUM, palette};
 
 /// The icon of groups that are not starred.
 struct Puzzle;
@@ -33,48 +36,31 @@ impl TablarView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let filter_button =
-            |id: &'static str, label: &'static str, filter: Filter, current: Filter| {
-                let b = Button::new(id).xsmall().label(label).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.set_filter(filter, cx);
-                    },
-                ));
-                if filter == current {
-                    b.toned(Tone::Strong, cx)
-                } else {
-                    b.ghost()
-                }
-            };
-        let header = h_flex()
-            .justify_between()
-            .items_center()
-            .child(section_title("HISTORY", cx))
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(filter_button(
-                        "filter-modified",
-                        "↓ by modification",
-                        Filter::Modified,
-                        self.filter,
-                    ))
-                    .child(filter_button(
-                        "filter-used",
-                        "↓ by usage",
-                        Filter::Used,
-                        self.filter,
-                    ))
-                    .child(filter_button(
-                        "filter-starred",
-                        "★ starred",
-                        Filter::Starred,
-                        self.filter,
-                    )),
-            );
+        let choice = |id: &'static str, label: &'static str, filter: Filter| {
+            let current = self.filter == filter;
+            div()
+                .id(id)
+                .role(Role::Tab)
+                .aria_label(label)
+                .aria_selected(current)
+                .cursor_pointer()
+                .when(!current, |d| {
+                    d.text_color(theme.muted_foreground.opacity(0.65))
+                        .hover(|s| s.text_color(theme.muted_foreground))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
+                .child(label)
+        };
+        let header = heading()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(18.))
+            .child(choice("filter-modified", "Recent", Filter::Modified))
+            .child(choice("filter-used", "Last used", Filter::Used))
+            .child(choice("filter-starred", "Starred", Filter::Starred));
 
         // the hidden buttons of each group add to the gap
-        let mut body = v_flex().gap_4();
+        let mut body = v_flex().gap_3();
         if history.is_empty() {
             let text = if searching {
                 "No curated groups match."
@@ -91,20 +77,23 @@ impl TablarView {
         if history.len() > self.history_limit {
             let hidden = history.len() - self.history_limit;
             body = body.child(
-                Button::new("history-more")
-                    .small()
-                    .toned(Tone::Quiet, cx)
-                    .label(format!("show more ({hidden} remaining)"))
+                button_bar().child(
+                    bar_button(
+                        "history-more".into(),
+                        format!("show more ({hidden} remaining)"),
+                        cx,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.history_limit += HISTORY_PAGE;
                         cx.notify();
                     })),
+                ),
             );
         }
 
         v_flex()
-            .gap_5()
-            .pt_10()
+            .gap_3p5()
+            .pt_8()
             .child(header)
             .child(body)
             .into_any_element()
@@ -142,7 +131,7 @@ impl TablarView {
                             .child("describe this group")
                     })
                     .when(!empty, |d| {
-                        d.text_lg().font_weight(FontWeight::BOLD).child(highlighted(
+                        d.text_base().font_weight(MEDIUM).child(highlighted(
                             group.label.clone(),
                             &self.words,
                             cx,
@@ -160,7 +149,7 @@ impl TablarView {
             .ghost()
             .xsmall()
             .icon(if starred {
-                Icon::new(IconName::Star).text_color(rgb(SELECTED))
+                Icon::new(IconName::Star).text_color(rgb(palette(cx).selected))
             } else {
                 Icon::new(Puzzle).text_color(theme.muted_foreground)
             })
@@ -172,12 +161,15 @@ impl TablarView {
             .on_click(
                 cx.listener(move |this, _, _, cx| this.set_starred(gid.clone(), !starred, cx)),
             );
-        let header = group_header(cx).child(star).child(title).child(
-            div()
-                .flex_none()
-                .text_color(theme.muted_foreground)
-                .child(date_label(group.ts_modified, now)),
-        );
+        let header = h_flex()
+            .gap_2()
+            .items_center()
+            .h(px(38.))
+            .border_b_1()
+            .border_color(theme.border)
+            // above the tiles of the pages
+            .child(h_flex().w(px(TILE_SIZE)).justify_center().child(star))
+            .child(title);
 
         let expanded = self.expanded_groups.contains(&id);
         let mut has_cursor = false;
@@ -200,7 +192,6 @@ impl TablarView {
             let gid = id.clone();
             div()
                 .id(SharedString::from(format!("rows-{id}")))
-                .mt_1p5()
                 .text_color(theme.muted_foreground)
                 .underline()
                 .cursor_pointer()
@@ -219,22 +210,17 @@ impl TablarView {
         });
 
         let gid = id.clone();
-        let add_selected = (!self.selection.is_empty()).then(|| {
-            Button::new(SharedString::from(format!("add-{id}")))
-                .small()
+        let selecting = !self.selection.is_empty();
+        let add_selected = selecting.then(|| {
+            bar_button(format!("add-{id}"), "add selected", cx)
                 .toned(Tone::Selected, cx)
-                .label("add selected")
                 .on_click(cx.listener(move |this, _, _, cx| this.add_selected_to(gid.clone(), cx)))
         });
         let open = open_choices(tablar, n).into_iter().map(|(browser, label)| {
             let urls = group.pages.clone();
-            Button::new(SharedString::from(format!("{label}-{id}")))
-                .small()
-                .toned(Tone::Quiet, cx)
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_pages(urls.clone(), browser.as_ref(), cx)
-                }))
+            bar_button(format!("{label}-{id}"), label, cx).on_click(cx.listener(
+                move |this, _, _, cx| this.open_pages(urls.clone(), browser.as_ref(), cx),
+            ))
         });
         let pages: Vec<Selected> = group
             .pages
@@ -244,48 +230,64 @@ impl TablarView {
                 url: u.clone(),
             })
             .collect();
-        let select = Button::new(SharedString::from(format!("select-{id}")))
-            .small()
-            .toned(Tone::Quiet, cx)
-            .label(if n > 1 { "select all" } else { "select" })
+        let select = if n > 1 { "select all" } else { "select" };
+        let select = bar_button(format!("select-{id}"), select, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.select(pages.clone(), cx)));
         let close = group.pages.iter().any(|u| tablar.is_open(u)).then(|| {
             let pages = group.pages.clone();
-            Button::new(SharedString::from(format!("close-{id}")))
-                .small()
-                .toned(Tone::Quiet, cx)
-                .label(format!("close open tab{}", plural(n)))
-                .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
+            bar_button(
+                format!("close-{id}"),
+                format!("close open tab{}", plural(n)),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
         });
         let gid = id.clone();
-        let remove = Button::new(SharedString::from(format!("remove-group-{id}")))
-            .small()
+        let remove = bar_button(format!("remove-group-{id}"), "remove group", cx)
             .toned(Tone::Danger, cx)
-            .label("remove group")
             .on_click(cx.listener(move |this, _, _, cx| this.remove_group(gid.clone(), cx)));
 
         let hover_group = SharedString::from(format!("group-{id}"));
-        let buttons = h_flex().gap_2p5().pt_2p5().children(add_selected).child(
-            h_flex()
-                .flex_1()
-                .gap_2p5()
-                .when(!has_cursor, |b| {
-                    b.opacity(0.)
-                        .group_hover(hover_group.clone(), |s| s.opacity(1.))
-                })
-                .children(open)
-                .child(select)
-                .children(close)
-                .child(div().flex_1())
-                .child(remove),
-        );
+        let footer = h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x_3()
+            .gap_y_1()
+            .py_1p5()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .children(toggle_rows)
+                    .children(add_selected),
+            )
+            .child(
+                button_bar()
+                    .when(!has_cursor, |b| {
+                        b.opacity(0.)
+                            .group_hover(hover_group.clone(), |s| s.opacity(1.))
+                    })
+                    // makes room for "add selected", so that the groups below stay where they are
+                    .when(!selecting, |b| b.children(open))
+                    .child(select)
+                    .when(!selecting, |b| b.children(close))
+                    .child(remove),
+            );
+        let exact = SharedString::from(date_label(group.ts_modified, now));
+        let date = div()
+            .id(SharedString::from(format!("date-{id}")))
+            .pt(px(11.))
+            .child(short_date(group.ts_modified, now))
+            .tooltip(move |window, cx| Tooltip::new(exact.clone()).build(window, cx));
 
         let to = id.clone();
         let target = id.clone();
-        v_flex()
+        let pages = v_flex().child(header).children(rows).child(footer);
+        dated(date, pages, cx)
             .id(SharedString::from(format!("drop-{id}")))
             .group(hover_group)
-            .rounded_md()
+            .border_t_2()
+            .border_color(theme.foreground)
             .drag_over::<DraggedPage>(move |style, dragged, _, cx| {
                 if dragged.page.group_id.as_deref() == Some(target.as_str()) {
                     style
@@ -298,21 +300,6 @@ impl TablarView {
                     this.drop_page(&dragged.page, &to, None, cx);
                 }
             }))
-            .child(header)
-            .children(rows)
-            .children(toggle_rows)
-            .child(buttons)
             .into_any_element()
     }
-}
-
-/// The line above a group's rows: icon, title, details.
-fn group_header(cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .px(px(5.))
-        .py(px(9.))
-        .border_b_1()
-        .border_color(cx.theme().border)
 }

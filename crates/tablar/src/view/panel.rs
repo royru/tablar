@@ -2,15 +2,16 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::Tablar;
 
 use super::browser::open_choices;
 use super::row::{Place, ROW_HEIGHT, Row};
-use super::style::{CARD, CARD_BORDER, CARD_ROW, Tone, Toned, action_button, kbd, section_title};
+use super::style::{Tone, Toned, action_button, bar_button, button_bar, kbd};
 use super::{Panel, TablarView};
+use crate::theme::{MEDIUM, palette};
 
 /// How much of the window the selection panel covers at most.
 pub(super) const PANEL_SPACE: f32 = 300.;
@@ -26,20 +27,23 @@ impl TablarView {
             return None;
         }
         let theme = cx.theme();
+        let palette = palette(cx);
         let n = self.selection.len();
         let header = h_flex()
             .justify_between()
             .items_center()
-            .child(section_title(format!("Selected ({n})"), cx))
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(MEDIUM)
+                    .child(format!("{n} selected")),
+            )
             .child(
                 h_flex()
                     .gap_1()
                     .items_center()
                     .child(
-                        Button::new("panel-close")
-                            .ghost()
-                            .xsmall()
-                            .label("close")
+                        action_button("panel-close".into(), "close", cx)
                             .on_click(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
                     )
                     .child(kbd("esc", cx)),
@@ -49,38 +53,30 @@ impl TablarView {
             .selection
             .clone()
             .into_iter()
-            .enumerate()
-            .map(|(i, s)| {
+            .map(|s| {
                 let title = tablar.title(&s.url).to_owned();
                 let id = format!("sel-{}-{}", s.group_id.as_deref().unwrap_or("-"), s.url);
-                let mut row = Row::new(id, Place::Panel, s.group_id.as_deref(), &s.url, title);
-                row.border = i + 1 < n;
+                let row = Row::new(id, Place::Panel, s.group_id.as_deref(), &s.url, title);
                 self.render_row(tablar, row, cx)
             })
             .collect();
         let list = div()
             .id("selection-list")
-            .max_h(px(5. * ROW_HEIGHT + 2.))
+            .max_h(px(5. * ROW_HEIGHT + 1.))
             .overflow_y_scroll()
             .track_scroll(&self.selection_scroll)
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(CARD_BORDER))
-            .bg(rgb(CARD_ROW))
+            .border_t_1()
+            .border_color(rgb(palette.card_rule))
             .child(v_flex().children(rows));
 
         let controls = match self.panel {
             Panel::List => {
                 let many = self.selected_urls().len() > 1;
-                h_flex()
-                    .gap_2p5()
-                    .flex_wrap()
+                button_bar()
                     .child(
-                        Button::new("panel-group")
-                            .small()
+                        bar_button("panel-group".into(), "group", cx)
                             .toned(Tone::Strong, cx)
                             .icon(IconName::Plus)
-                            .label("group")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.start_new_group(window, cx)),
                             ),
@@ -89,30 +85,31 @@ impl TablarView {
                         open_choices(tablar, self.selected_urls().len())
                             .into_iter()
                             .map(|(browser, label)| {
-                                Button::new(SharedString::from(format!("panel-{label}")))
-                                    .small()
-                                    .toned(Tone::Quiet, cx)
-                                    .label(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                bar_button(format!("panel-{label}"), label, cx).on_click(
+                                    cx.listener(move |this, _, _, cx| {
                                         this.open_selected(browser.as_ref(), cx)
-                                    }))
+                                    }),
+                                )
                             }),
                     )
                     .child(
-                        Button::new("panel-copy")
-                            .small()
-                            .toned(Tone::Quiet, cx)
-                            .icon(IconName::Copy)
-                            .label(if many { "copy URLs" } else { "copy URL" })
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_selected(cx))),
+                        bar_button(
+                            "panel-copy".into(),
+                            if many { "copy URLs" } else { "copy URL" },
+                            cx,
+                        )
+                        .icon(IconName::Copy)
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_selected(cx))),
                     )
                     .when(self.selection.iter().any(|s| s.group_id.is_some()), |h| {
                         h.child(
-                            Button::new("panel-remove")
-                                .small()
-                                .toned(Tone::Danger, cx)
-                                .label(if many { "remove all" } else { "remove" })
-                                .on_click(cx.listener(|this, _, _, cx| this.remove_selected(cx))),
+                            bar_button(
+                                "panel-remove".into(),
+                                if many { "remove all" } else { "remove" },
+                                cx,
+                            )
+                            .toned(Tone::Danger, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.remove_selected(cx))),
                         )
                     })
                     .into_any_element()
@@ -122,7 +119,7 @@ impl TablarView {
                     div()
                         .flex_none()
                         .w(px(44.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(text)
                 };
@@ -170,10 +167,9 @@ impl TablarView {
             .max_w(px(900.))
             .gap_3()
             .p_4()
-            .rounded_lg()
             .border_1()
-            .border_color(rgb(CARD_BORDER))
-            .bg(rgb(CARD))
+            .border_color(rgb(palette.card_line))
+            .bg(rgb(palette.card))
             .shadow_2xl()
             .child(header)
             .child(list)
@@ -196,7 +192,7 @@ impl TablarView {
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(black().opacity(0.), 0.),
-                    linear_color_stop(black().opacity(0.75), 0.35),
+                    linear_color_stop(black().opacity(palette.shade), 0.35),
                 ))
                 .children(self.render_toast(cx))
                 .child(card)
@@ -207,10 +203,12 @@ impl TablarView {
     pub(super) fn render_toast(&self, cx: &Context<Self>) -> Option<Div> {
         let message = self.message.as_ref()?;
         let theme = cx.theme();
-        let (text, border) = if message.is_error {
-            (theme.button_danger_foreground, theme.danger.opacity(0.5))
+        let palette = palette(cx);
+        let (text, border): (Hsla, Hsla) = if message.is_error {
+            let danger = Hsla::from(rgb(palette.danger));
+            (danger, danger.opacity(0.5))
         } else {
-            (theme.foreground, rgb(CARD_BORDER).into())
+            (theme.foreground, rgb(palette.card_line).into())
         };
         let can_undo = message.change.is_some()
             && message.change == self.model.read(cx).tablar().last_change();
@@ -222,11 +220,10 @@ impl TablarView {
                 .max_w(px(500.))
                 .px_4()
                 .py_2p5()
-                .rounded_lg()
                 .border_1()
                 .border_color(border)
                 .shadow_lg()
-                .bg(rgb(CARD))
+                .bg(rgb(palette.card))
                 .text_color(text)
                 .child(div().min_w_0().child(message.text.clone()))
                 .when(can_undo, |toast| {

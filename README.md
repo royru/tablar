@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="crates/tablar/assets/icon.svg" width="128" alt="Tablar icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="crates/tablar/assets/icon-dark.svg">
+    <img src="crates/tablar/assets/icon.svg" width="128" alt="Tablar icon">
+  </picture>
 </p>
 
 <h1 align="center">tablar</h1>
@@ -10,7 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the history with groups of pages">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the recent groups of pages">
+  </picture>
 </p>
 
 > [!WARNING]
@@ -86,8 +92,9 @@ It only talks to the Tablar app on the same Mac.
 
 * **Browser windows** are the cards at the top, with an icon for each tab, the rightmost first.
   The window that you used last comes first; scroll sideways for more. Click an icon to jump to
-  that tab in its browser. A line under it means that the page is in one of your groups. If a
-  window has pages of several groups, there is a dot for each.
+  that tab in its browser.
+* Pages that are open as a tab have a color, the same one everywhere in the app. All others are
+  gray.
 * Click a card to see its tabs in a list below, sorted by group. **Close group** closes the
   tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
   that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it
@@ -95,14 +102,17 @@ It only talks to the Tablar app on the same Mac.
   browser and then closes it in the first one.
 * **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
   section or with the extension's context menu.
-* **History**: curated groups, sorted by modification or by last use, or only starred
-  groups. Hover over a group to see its buttons, click its icon to star it and its title to
+* **Recent**, **Last used** and **Starred** list your groups: by when you last changed them, by
+  when you last visited their pages, or only the starred ones. Hover over a group to see its
+  buttons, click the icon next to its title to star it and the title to
   rename it. Drag pages to reorder them or to move them to another group. Opening several
   pages of a labelled group puts them into a tab group of the same name.
 * Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
   an existing group, open, copy or remove them.
 * With several browsers connected, **open in…** lets you choose one. `↩` uses the browser that
   you used last.
+* The app is light or dark like your Mac. For the Dock icon, macOS has its own setting: **Icon &
+  widget style** in System Settings under **Appearance**.
 * Drag the window by its top edge. Closing it keeps Tablar running for the extension; click the
   Dock icon or press `⌘0` to reopen it. `⌘Q` quits.
 
@@ -113,7 +123,7 @@ It only talks to the Tablar app on the same Mac.
 | `Space`, `⇧↑` `⇧↓` | select a page, or several |
 | `↩`, `⌘↩` | open the page, or its whole group |
 | `⌘G`, `⌘C` | group the selected pages, or copy their addresses |
-| `⌘1` `⌘2` `⌘3` | sort by modification or by usage, or show only starred groups |
+| `⌘1` `⌘2` `⌘3` | show recent, last used or starred groups |
 | `⌘Z`, `⇧⌘Z` | undo or redo changes to groups and the shelf, until you quit |
 | `Esc` | cancel naming, clear the selection, then the search |
 

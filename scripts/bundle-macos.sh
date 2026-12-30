@@ -21,6 +21,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/tablar "$app/Contents/MacOS/tablar"
 cp crates/tablar/assets/icon.icns "$app/Contents/Resources/icon.icns"
+# the layered icon has light and dark colors; icon.icns is for whatever cannot read it
+actool_output=$(xcrun actool crates/tablar/assets/Tablar.icon --compile "$app/Contents/Resources" \
+    --app-icon Tablar --output-partial-info-plist "$PWD/target/release/icon-info.plist" \
+    --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --errors --warnings) ||
+    { echo "$actool_output" >&2; exit 1; }
+rm -f "$app/Contents/Resources/Tablar.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,6 +37,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>ch.royru.tablar</string>
   <key>CFBundleExecutable</key><string>tablar</string>
   <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundleIconName</key><string>Tablar</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>

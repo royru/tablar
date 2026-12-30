@@ -14,7 +14,7 @@ use tablar_core::server::ClientId;
 
 pub(super) use self::card::ClosedTab;
 use super::TablarView;
-use super::style::plural;
+use super::style::{PAGE_MARGIN, plural};
 
 /// Window ids are only unique within their browser.
 pub(super) type WindowKey = (ClientId, i64);
@@ -53,8 +53,6 @@ pub(super) fn open_choices(tablar: &Tablar, n: usize) -> Vec<(Option<ConnectedBr
 const VISIBLE_CARDS: f32 = 2.5;
 /// Between the cards, in pixels.
 const CARD_GAP: f32 = 10.;
-/// The margin on both sides of the page, in pixels.
-const PAGE_MARGIN: f32 = 20.;
 /// How long the row takes to scroll to a card.
 const SLIDE: Duration = Duration::from_millis(200);
 
@@ -156,18 +154,7 @@ impl TablarView {
         let open = windows
             .iter()
             .position(|w| self.open_window == Some(window_key(w)));
-        let list = open.map(|ix| {
-            let offset = self.card_scroll.offset().x.into();
-            let (left, right) = card_edges(ix, window_width.into(), offset);
-            let radius: f32 = theme.radius.into();
-            let end = f32::from(window_width) - PAGE_MARGIN;
-            self.render_list(tablar, &windows[ix], cx)
-                // no round corner where the card continues the side of the list
-                .when(left >= PAGE_MARGIN + radius, |list| {
-                    list.rounded_tl(theme.radius)
-                })
-                .when(right <= end - radius, |list| list.rounded_tr(theme.radius))
-        });
+        let list = open.map(|ix| self.render_list(tablar, &windows[ix], cx));
         let cards: Vec<AnyElement> = windows
             .iter()
             .enumerate()

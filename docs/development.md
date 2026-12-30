@@ -39,6 +39,11 @@ extension/
 scripts/bundle-macos.sh   builds and signs target/release/Tablar.app
 ```
 
+The colors of light and dark mode are in `crates/tablar/src/theme.rs`. The app icon is
+`crates/tablar/assets/Tablar.icon`, which opens in Icon Composer (part of Xcode). `icon.svg`,
+`icon-dark.svg` and `icon-small.svg` (up to 48 pixels) are the same drawing for the README, for
+`icon.icns` and for the extension; change them together.
+
 ## Architecture
 
 Data flows in one direction:

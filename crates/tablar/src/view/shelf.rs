@@ -1,6 +1,6 @@
 //! The shelf section: pages captured on their own.
 
-use gpui_kit::component::{ActiveTheme, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::timefmt::time_label;
@@ -8,10 +8,11 @@ use tablar_core::{Group, Tablar};
 
 use super::TablarView;
 use super::row::{Place, Row, shelf_row_id};
-use super::style::{CARD, CARD_BORDER, CARD_ROW, Tone, Toned, action_button};
+use super::style::{PAGE_MARGIN, Tone, Toned, action_button, bar_button, dated, heading};
+use crate::theme::palette;
 
 /// Cuts a row in half, which shows that there is more to scroll to.
-pub(super) const SHELF_HEIGHT: f32 = 190.;
+pub(super) const SHELF_HEIGHT: f32 = 196.;
 
 impl TablarView {
     pub(super) fn render_shelf(
@@ -22,41 +23,55 @@ impl TablarView {
         now: i64,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let header = self.section_header(
-            "SHELF",
-            ("shelf-toggle", self.shelf_expanded, "shelf"),
-            |this| this.shelf_expanded = !this.shelf_expanded,
-            cx,
-        );
+        let palette = palette(cx);
+        let header = h_flex()
+            .px(px(PAGE_MARGIN))
+            .justify_between()
+            .items_center()
+            .child(heading().child("Shelf"))
+            .child(
+                bar_button(
+                    "shelf-toggle".into(),
+                    if self.shelf_expanded {
+                        "minimize"
+                    } else {
+                        "expand"
+                    },
+                    cx,
+                )
+                .icon(Icon::new(if self.shelf_expanded {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.shelf_expanded = !this.shelf_expanded;
+                    cx.notify();
+                })),
+            );
 
         // the padding scrolls with the pages, so a long shelf is cut off by the card
-        let mut body = v_flex().gap_1p5().pb_4();
+        let mut body = v_flex().gap_3().px(px(PAGE_MARGIN)).pb_5();
         if shelf.is_empty() {
-            body = body.child(div().text_color(theme.muted_foreground).child(if searching {
+            let text = if searching {
                 "No shelved pages match."
             } else {
                 "No pages on the shelf. Shelve open tabs above, or pages with a right-click in the browser."
-            }));
+            };
+            body = body.child(div().text_color(cx.theme().muted_foreground).child(text));
         }
-        let mut last_label = String::new();
+        let mut sections: Vec<(String, Vec<AnyElement>)> = Vec::new();
         for group in shelf {
             // ranked search results have no meaningful time order
-            if !searching {
-                let label = time_label(group.ts_modified, now);
-                if label != last_label {
-                    body = body.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(label.clone()),
-                    );
-                    last_label = label;
-                }
+            let label = if searching {
+                String::new()
+            } else {
+                time_label(group.ts_modified, now)
+            };
+            if sections.last().is_none_or(|(last, _)| *last != label) {
+                sections.push((label, Vec::new()));
             }
-            let n = group.pages.len();
-            let mut rows = Vec::with_capacity(n);
-            for (i, url) in group.pages.iter().enumerate() {
+            for url in &group.pages {
                 let gid = group.id.clone();
                 let page = url.clone();
                 let mut row = Row::new(
@@ -66,7 +81,6 @@ impl TablarView {
                     url,
                     tablar.title(url).to_owned(),
                 );
-                row.border = i + 1 < n;
                 row.actions.push(
                     action_button(format!("{}-remove", row.id), "remove", cx)
                         .toned(Tone::Danger, cx)
@@ -76,16 +90,17 @@ impl TablarView {
                         }))
                         .into_any_element(),
                 );
-                rows.push(self.render_row(tablar, row, cx));
+                let row = self.render_row(tablar, row, cx);
+                if let Some((_, rows)) = sections.last_mut() {
+                    rows.push(row);
+                }
             }
+        }
+        for (label, rows) in sections {
             body = body.child(
-                v_flex()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(CARD_BORDER))
-                    .bg(rgb(CARD_ROW))
-                    .overflow_hidden()
-                    .children(rows),
+                dated(div().pt(px(7.)).child(label), v_flex().children(rows), cx)
+                    .border_t_1()
+                    .border_color(rgb(palette.card_rule)),
             );
         }
 
@@ -99,15 +114,13 @@ impl TablarView {
             })
             .child(body);
 
+        // a band from edge to edge
         v_flex()
             .gap_3()
             .mt_6()
-            .px_4()
+            .mx(px(-PAGE_MARGIN))
             .pt_4()
-            .rounded_xl()
-            .border_1()
-            .border_color(rgb(CARD_BORDER))
-            .bg(rgb(CARD))
+            .bg(rgb(palette.card))
             .overflow_hidden()
             .child(header)
             .child(list)

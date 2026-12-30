@@ -7,18 +7,11 @@ use tablar_core::browser::{OpenTab, OpenWindow};
 use tablar_core::{Group, Tablar};
 
 use super::{WindowKey, card_border, window_key};
+use crate::theme::{MEDIUM, palette};
 use crate::view::TablarView;
 use crate::view::row::{Place, Row, tab_row_id};
 use crate::view::selection::Selected;
-use crate::view::style::{Tone, Toned, action_button, field_background, group_tag};
-
-/// A button for all tabs of the window.
-fn window_button(id: String, label: impl Into<SharedString>, cx: &App) -> Button {
-    Button::new(SharedString::from(id))
-        .small()
-        .label(label)
-        .toned(Tone::Quiet, cx)
-}
+use crate::view::style::{action_button, bar_button, button_bar, group_name, group_tag};
 
 impl TablarView {
     /// The tabs of the open window, sorted by group.
@@ -28,7 +21,6 @@ impl TablarView {
         w: &OpenWindow,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.theme();
         let key = window_key(w);
         let (client, window_id) = key;
         let sections = tablar.sections(w.tabs.clone());
@@ -47,8 +39,11 @@ impl TablarView {
             .collect();
 
         // with groups, it is next to "not in a group"
-        let shelve_all =
-            (!grouped).then(|| self.shelve_all_button(tablar, key, &w.tabs, cx).small());
+        let shelve_all = (!grouped).then(|| {
+            self.shelve_all_button(tablar, key, &w.tabs, cx)
+                .small()
+                .px_2p5()
+        });
         let close_all = w.tabs.clone();
         let select_all: Vec<Selected> = w
             .tabs
@@ -63,7 +58,7 @@ impl TablarView {
         let others = tablar.browsers().into_iter().filter(|b| b.client != client);
         let moves = others.map(|browser| {
             let tabs = w.tabs.clone();
-            window_button(
+            bar_button(
                 format!("move-window-{client}-{window_id}-{}", browser.client),
                 format!("move window to {}", browser.name),
                 cx,
@@ -72,22 +67,10 @@ impl TablarView {
                 cx.listener(move |this, _, _, cx| this.move_tabs(tabs.clone(), None, &browser, cx)),
             )
         });
-        let buttons = h_flex()
-            .flex_wrap()
-            .gap_2p5()
+        let buttons = button_bar()
             .pt_2p5()
             .child(
-                window_button(
-                    format!("close-window-{client}-{window_id}"),
-                    "close window",
-                    cx,
-                )
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.close_tabs(close_all.clone(), cx)),
-                ),
-            )
-            .child(
-                window_button(
+                bar_button(
                     format!("select-window-{client}-{window_id}"),
                     "select all",
                     cx,
@@ -95,15 +78,24 @@ impl TablarView {
                 .on_click(cx.listener(move |this, _, _, cx| this.select(select_all.clone(), cx))),
             )
             .children(shelve_all)
-            .children(moves);
+            .children(moves)
+            .child(
+                bar_button(
+                    format!("close-window-{client}-{window_id}"),
+                    "close window",
+                    cx,
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.close_tabs(close_all.clone(), cx)),
+                ),
+            );
 
         v_flex()
             .debug_selector(|| "window-tabs".into())
             .p_2p5()
-            .rounded_b(theme.radius)
             .border_1()
             .border_color(card_border(true, cx))
-            .bg(field_background(cx))
+            .bg(rgb(palette(cx).field))
             .child(v_flex().gap_3().children(sections))
             .child(buttons)
     }
@@ -145,7 +137,11 @@ impl TablarView {
             Some(group) => {
                 let close = tabs.clone();
                 (
-                    group_tag(group, self.group_color(group)).into_any_element(),
+                    div()
+                        .truncate()
+                        .font_weight(MEDIUM)
+                        .child(group_name(group))
+                        .into_any_element(),
                     // the pages stay in the group
                     action_button(
                         format!("close-group-{client}-{window_id}-{}", group.id),
@@ -181,13 +177,13 @@ impl TablarView {
             }))
         });
         h_flex()
-            .h(px(28.))
-            .px(px(5.))
+            .h(px(30.))
+            .border_b_1()
+            .border_color(cx.theme().foreground.opacity(0.25))
             .gap_2()
             .items_center()
             .child(h_flex().flex_1().min_w_0().child(title))
-            .children(moves)
-            .child(last_button)
+            .child(button_bar().flex_none().children(moves).child(last_button))
     }
 
     /// A tab in the list. `section` is the group that it is shown under.
@@ -210,7 +206,7 @@ impl TablarView {
             .groups_of(std::slice::from_ref(tab))
             .into_iter()
             .filter(|group| section.is_none_or(|s| s.id != group.id))
-            .map(|group| group_tag(group, self.group_color(group)).into_any_element())
+            .map(|group| group_tag(group, cx).into_any_element())
             .collect();
         let target = tab.clone();
         row.actions.push(

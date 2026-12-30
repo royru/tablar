@@ -69,9 +69,9 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Find", FocusSearch),
         ]),
         Menu::new("View").items([
-            MenuItem::action("Sort by Modification", SortByModification),
-            MenuItem::action("Sort by Usage", SortByUsage),
-            MenuItem::action("Only Starred Groups", StarredOnly),
+            MenuItem::action("Recent Groups", SortByModification),
+            MenuItem::action("Last Used Groups", SortByUsage),
+            MenuItem::action("Starred Groups", StarredOnly),
             MenuItem::separator(),
             MenuItem::action("Show or Hide Tabs of Browser Window", ToggleBrowser),
             MenuItem::action("Expand or Minimize Shelf", ToggleShelf),
