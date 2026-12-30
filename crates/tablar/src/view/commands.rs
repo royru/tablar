@@ -103,7 +103,8 @@ impl TablarView {
         }
     }
 
-    /// Without a browser, the pages open in the one used last.
+    /// Without a browser, the pages open in the default one, or if that is not connected, in
+    /// the one used last.
     pub(super) fn open_pages(
         &mut self,
         urls: Vec<String>,
@@ -111,6 +112,8 @@ impl TablarView {
         cx: &mut Context<Self>,
     ) {
         let n = urls.len();
+        let usual = self.default_browser(&self.model.read(cx).tablar().browsers());
+        let browser = browser.or(usual.as_ref());
         let place = browser.map_or("browser", |b| &b.name);
         self.command(
             cx,

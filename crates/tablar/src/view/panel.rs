@@ -7,7 +7,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::Tablar;
 
-use super::browser::open_choices;
 use super::row::{Place, ROW_HEIGHT, Row};
 use super::style::{Tone, Toned, action_button, bar_button, button_bar, kbd};
 use super::{Panel, TablarView};
@@ -81,17 +80,14 @@ impl TablarView {
                                 cx.listener(|this, _, window, cx| this.start_new_group(window, cx)),
                             ),
                     )
-                    .children(
-                        open_choices(tablar, self.selected_urls().len())
-                            .into_iter()
-                            .map(|(browser, label)| {
-                                bar_button(format!("panel-{label}"), label, cx).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.open_selected(browser.as_ref(), cx)
-                                    }),
-                                )
-                            }),
-                    )
+                    .child(self.open_button(
+                        "panel-open".into(),
+                        if many { "open tabs" } else { "open tab" },
+                        tablar.browsers(),
+                        bar_button,
+                        |this, browser, cx| this.open_selected(browser, cx),
+                        cx,
+                    ))
                     .child(
                         bar_button(
                             "panel-copy".into(),

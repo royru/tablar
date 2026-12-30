@@ -8,7 +8,6 @@ use tablar_core::browser::OpenTab;
 use tablar_core::{Group, Tablar, urls};
 
 use super::TablarView;
-use super::browser::open_choices;
 use super::panel::PANEL_SPACE;
 use super::scroll::scroll_into;
 use super::selection::Selected;
@@ -151,6 +150,9 @@ impl TablarView {
         });
         let tile = self.render_tile(tablar, &row.page.url, row.place, cx);
 
+        let open_id = format!("{}-open", row.id);
+        let menu_open = self.is_menu_open(&open_id);
+
         if show_url {
             let mut actions = Vec::new();
             if open {
@@ -164,23 +166,18 @@ impl TablarView {
                         .into_any_element(),
                 );
             }
-            for (browser, label) in open_choices(tablar, 1) {
-                // with one browser there is a choice between opening and closing
-                if browser
-                    .as_ref()
-                    .map_or(open, |b| tablar.is_open_in(b.client, &row.page.url))
-                {
-                    continue;
-                }
+            let mut browsers = tablar.browsers();
+            browsers.retain(|b| !tablar.is_open_in(b.client, &row.page.url));
+            if !(open && browsers.is_empty()) {
                 let page = row.page.url.clone();
-                actions.push(
-                    action_button(format!("{}-{label}", row.id), label, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_pages(vec![page.clone()], browser.as_ref(), cx);
-                        }))
-                        .into_any_element(),
-                );
+                actions.push(self.open_button(
+                    open_id.clone(),
+                    "open tab",
+                    browsers,
+                    action_button,
+                    move |this, browser, cx| this.open_pages(vec![page.clone()], browser, cx),
+                    cx,
+                ));
             }
             row.actions.splice(0..0, actions);
         }
@@ -238,7 +235,11 @@ impl TablarView {
                     .bottom_0()
                     .left(overhang)
                     .right(overhang)
-                    .bg(if cursor { hover } else { background })
+                    .bg(if cursor || menu_open {
+                        hover
+                    } else {
+                        background
+                    })
                     .group_hover(hover_group.clone(), |s| s.bg(hover))
                     .when(selected, |b| {
                         b.border_l_2().border_color(rgb(palette.selected))
@@ -284,7 +285,7 @@ impl TablarView {
                     .bottom_0()
                     .right_0()
                     .bg(surface)
-                    .opacity(0.)
+                    .when(!menu_open, |b| b.opacity(0.))
                     .group_hover(hover_group, |s| s.opacity(1.))
                     .child(
                         h_flex()

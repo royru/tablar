@@ -9,6 +9,7 @@
 mod browser;
 mod commands;
 mod history;
+mod open;
 mod panel;
 mod row;
 mod scroll;
@@ -46,7 +47,7 @@ use crate::theme::palette;
 use crate::{
     CloseWindow, CursorDown, CursorUp, Escape, ExtendDown, ExtendUp, FocusSearch, GoToResults,
     GroupSelection, OpenGroup, OpenPage, SortByModification, SortByUsage, StarredOnly,
-    ToggleBrowser, TogglePage, ToggleShelf,
+    ToggleBrowser, TogglePage, ToggleShelf, platform,
 };
 
 /// How many pages of a group show before "+ n more".
@@ -97,6 +98,14 @@ pub struct TablarView {
     shelf_scroll: NestedScroll,
     selection_scroll: ScrollHandle,
     page_scroll: ScrollHandle,
+    /// the app that macOS opens web pages with
+    default_browser: Option<String>,
+    /// the menu of an "open" button
+    open_menu: Option<SharedString>,
+    /// whether it is above its button
+    menu_above: bool,
+    /// how many were closed by choosing something
+    menus_closed: usize,
     /// The row last clicked or reached with the keyboard.
     cursor: Option<String>,
     /// Only the keyboard shows the cursor.
@@ -120,6 +129,8 @@ impl TablarView {
             cx.new(|cx| InputState::new(window, cx).placeholder("describe this group"));
 
         let subscriptions = vec![
+            // it may have been changed in the meantime
+            cx.observe_window_activation(window, |this, _, _| this.find_default_browser()),
             cx.observe(&model, |this, _, cx| {
                 this.note_closed_tabs(cx);
                 this.color_tabs(cx);
@@ -202,6 +213,10 @@ impl TablarView {
             shelf_scroll: NestedScroll::default(),
             selection_scroll: ScrollHandle::new(),
             page_scroll: ScrollHandle::new(),
+            default_browser: None,
+            open_menu: None,
+            menu_above: false,
+            menus_closed: 0,
             cursor: None,
             cursor_visible: false,
             reveal: Rc::default(),
@@ -225,7 +240,15 @@ impl TablarView {
         let pending = model.update(cx, |m, _| m.take_pending_selection());
         view.select_urls(pending, cx);
         view.color_tabs(cx);
+        view.find_default_browser();
         view
+    }
+
+    fn find_default_browser(&mut self) {
+        // tests must not depend on the settings of the computer
+        if !cfg!(test) {
+            self.default_browser = platform::default_browser();
+        }
     }
 
     pub fn focus_handle(&self) -> FocusHandle {

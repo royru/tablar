@@ -9,7 +9,6 @@ use gpui_kit::*;
 use tablar_core::timefmt::{date_label, short_date};
 use tablar_core::{Group, Tablar};
 
-use super::browser::open_choices;
 use super::row::{DraggedPage, Place, Row, group_row_id};
 use super::selection::Selected;
 use super::style::{Tone, Toned, bar_button, button_bar, dated, heading, highlighted, plural};
@@ -59,8 +58,9 @@ impl TablarView {
             .child(choice("filter-used", "Last used", Filter::Used))
             .child(choice("filter-starred", "Starred", Filter::Starred));
 
-        // the hidden buttons of each group add to the gap
-        let mut body = v_flex().gap_3();
+        // Space instead of lines keeps the groups apart. With the hidden buttons of each group,
+        // it is as high as two rows.
+        let mut body = v_flex().gap_6();
         if history.is_empty() {
             let text = if searching {
                 "No curated groups match."
@@ -210,18 +210,22 @@ impl TablarView {
         });
 
         let gid = id.clone();
-        let selecting = !self.selection.is_empty();
-        let add_selected = selecting.then(|| {
+        let add_selected = (!self.selection.is_empty()).then(|| {
             bar_button(format!("add-{id}"), "add selected", cx)
                 .toned(Tone::Selected, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.add_selected_to(gid.clone(), cx)))
         });
-        let open = open_choices(tablar, n).into_iter().map(|(browser, label)| {
-            let urls = group.pages.clone();
-            bar_button(format!("{label}-{id}"), label, cx).on_click(cx.listener(
-                move |this, _, _, cx| this.open_pages(urls.clone(), browser.as_ref(), cx),
-            ))
-        });
+        let urls = group.pages.clone();
+        let open_id = format!("open-{id}");
+        let menu_open = self.is_menu_open(&open_id);
+        let open = self.open_button(
+            open_id,
+            "open group",
+            tablar.browsers(),
+            bar_button,
+            move |this, browser, cx| this.open_pages(urls.clone(), browser, cx),
+            cx,
+        );
         let pages: Vec<Selected> = group
             .pages
             .iter()
@@ -265,14 +269,13 @@ impl TablarView {
             )
             .child(
                 button_bar()
-                    .when(!has_cursor, |b| {
+                    .when(!has_cursor && !menu_open, |b| {
                         b.opacity(0.)
                             .group_hover(hover_group.clone(), |s| s.opacity(1.))
                     })
-                    // makes room for "add selected", so that the groups below stay where they are
-                    .when(!selecting, |b| b.children(open))
+                    .child(open)
                     .child(select)
-                    .when(!selecting, |b| b.children(close))
+                    .children(close)
                     .child(toggle_star)
                     .child(remove),
             );
@@ -289,8 +292,6 @@ impl TablarView {
         dated(date, pages, cx)
             .id(SharedString::from(format!("drop-{id}")))
             .group(hover_group)
-            .border_t_1()
-            .border_color(theme.border)
             .drag_over::<DraggedPage>(move |style, dragged, _, cx| {
                 if dragged.page.group_id.as_deref() == Some(target.as_str()) {
                     style

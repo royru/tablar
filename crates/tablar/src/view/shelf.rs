@@ -12,7 +12,7 @@ use super::style::{PAGE_MARGIN, Tone, Toned, action_button, bar_button, dated, h
 use crate::theme::palette;
 
 /// Cuts a row in half, which shows that there is more to scroll to.
-pub(super) const SHELF_HEIGHT: f32 = 196.;
+pub(super) const SHELF_HEIGHT: f32 = 195.;
 
 impl TablarView {
     pub(super) fn render_shelf(
@@ -51,7 +51,7 @@ impl TablarView {
             );
 
         // the padding scrolls with the pages, so a long shelf is cut off by the card
-        let mut body = v_flex().gap_3().px(px(PAGE_MARGIN)).pb_5();
+        let mut body = v_flex().gap_5().px(px(PAGE_MARGIN)).pb_5();
         if shelf.is_empty() {
             let text = if searching {
                 "No shelved pages match."
@@ -97,11 +97,11 @@ impl TablarView {
             }
         }
         for (label, rows) in sections {
-            body = body.child(
-                dated(div().pt(px(7.)).child(label), v_flex().children(rows), cx)
-                    .border_t_1()
-                    .border_color(rgb(palette.card_line)),
-            );
+            body = body.child(dated(
+                div().pt(px(7.)).child(label),
+                v_flex().children(rows),
+                cx,
+            ));
         }
 
         let list = div()

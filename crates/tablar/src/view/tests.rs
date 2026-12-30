@@ -418,3 +418,30 @@ fn the_rightmost_tab_is_listed_first(cx: &mut TestAppContext) {
     });
     assert_eq!(rows, ["tab-1-3", "tab-1-2", "tab-1-1"]);
 }
+
+#[gpui_kit::test]
+fn pages_open_in_the_default_browser_if_connected(cx: &mut TestAppContext) {
+    let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+    for (client, name) in [(1, "Google Chrome"), (2, "Firefox")] {
+        let (name, windows) = (name.into(), Vec::new());
+        tablar
+            .handle_message(client, Inbound::Browser { name, windows })
+            .unwrap();
+    }
+    let (view, cx) = open_view(tablar, cx);
+    for (app, message) in [
+        (None, "Opened 1 web page in browser."),
+        (Some("Safari"), "Opened 1 web page in browser."),
+        (Some("Google Chrome"), "Opened 1 web page in Chrome."),
+        (
+            Some("Firefox Developer Edition"),
+            "Opened 1 web page in Firefox.",
+        ),
+    ] {
+        view.update(cx, |view, cx| {
+            view.default_browser = app.map(str::to_owned);
+            view.open_pages(vec!["https://x.com".into()], None, cx);
+            assert_eq!(view.message.as_ref().unwrap().text, message);
+        });
+    }
+}

@@ -109,8 +109,9 @@ It only talks to the Tablar app on the same Mac.
   pages of a labelled group puts them into a tab group of the same name.
 * Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to
   an existing group, open, copy or remove them.
-* With several browsers connected, **open in…** lets you choose one. `↩` uses the browser that
-  you used last.
+* **Open tab**, **open group** and `↩` use the default browser of your Mac or, if Tablar is not
+  connected to it, the one that you used last. With several browsers connected, hover over the
+  button to choose another one.
 * The app is light or dark like your Mac. For the Dock icon, macOS has its own setting: **Icon &
   widget style** in System Settings under **Appearance**.
 * Drag the window by its top edge. Closing it keeps Tablar running for the extension; click the

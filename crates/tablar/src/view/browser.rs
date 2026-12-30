@@ -9,12 +9,12 @@ use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::Tablar;
-use tablar_core::browser::{ConnectedBrowser, OpenWindow};
+use tablar_core::browser::OpenWindow;
 use tablar_core::server::ClientId;
 
 pub(super) use self::card::ClosedTab;
 use super::TablarView;
-use super::style::{PAGE_MARGIN, plural};
+use super::style::PAGE_MARGIN;
 
 /// Window ids are only unique within their browser.
 pub(super) type WindowKey = (ClientId, i64);
@@ -31,22 +31,6 @@ pub(super) fn listed_windows(tablar: &Tablar) -> Vec<OpenWindow> {
         window.tabs.reverse();
     }
     windows
-}
-
-/// Where `n` pages can be opened, with the labels of the buttons. Only if there are several
-/// browsers does the user have to choose one.
-pub(super) fn open_choices(tablar: &Tablar, n: usize) -> Vec<(Option<ConnectedBrowser>, String)> {
-    let browsers = tablar.browsers();
-    if browsers.len() < 2 {
-        return vec![(None, format!("open tab{}", plural(n)))];
-    }
-    browsers
-        .into_iter()
-        .map(|b| {
-            let label = format!("open in {}", b.name);
-            (Some(b), label)
-        })
-        .collect()
 }
 
 /// How many small cards are visible at a time. The half one shows that there are more.
