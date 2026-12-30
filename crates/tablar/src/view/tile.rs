@@ -1,4 +1,4 @@
-//! The square with the favicon of a page. It has a color while the page is open in a browser,
+//! The square behind the favicon of a page. It has a color while the page is open in a browser,
 //! the same one everywhere, and is grey otherwise.
 
 use std::collections::{HashMap, HashSet};
@@ -80,8 +80,6 @@ impl TablarView {
                     img(favicon)
                         .size(px(14.))
                         .flex_none()
-                        .grayscale(color.is_none())
-                        .when(color.is_none(), |img| img.opacity(0.75))
                         // some favicons are valid for browsers but not for gpui's decoder
                         .with_fallback(|| div().into_any_element()),
                 )

@@ -235,17 +235,19 @@ impl TablarView {
             .on_click(cx.listener(move |this, _, _, cx| this.select(pages.clone(), cx)));
         let close = group.pages.iter().any(|u| tablar.is_open(u)).then(|| {
             let pages = group.pages.clone();
-            bar_button(
-                format!("close-{id}"),
-                format!("close open tab{}", plural(n)),
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
+            bar_button(format!("close-{id}"), format!("close tab{}", plural(n)), cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.close_pages(&pages, cx)))
         });
         let gid = id.clone();
         let remove = bar_button(format!("remove-group-{id}"), "remove group", cx)
             .toned(Tone::Danger, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.remove_group(gid.clone(), cx)));
+
+        let gid = id.clone();
+        let label = if starred { "unstar" } else { "star" };
+        let toggle_star = bar_button(format!("toggle-star-{id}"), label, cx).on_click(
+            cx.listener(move |this, _, _, cx| this.set_starred(gid.clone(), !starred, cx)),
+        );
 
         let hover_group = SharedString::from(format!("group-{id}"));
         let footer = h_flex()
@@ -271,6 +273,7 @@ impl TablarView {
                     .when(!selecting, |b| b.children(open))
                     .child(select)
                     .when(!selecting, |b| b.children(close))
+                    .child(toggle_star)
                     .child(remove),
             );
         let exact = SharedString::from(date_label(group.ts_modified, now));
@@ -286,8 +289,8 @@ impl TablarView {
         dated(date, pages, cx)
             .id(SharedString::from(format!("drop-{id}")))
             .group(hover_group)
-            .border_t_2()
-            .border_color(theme.foreground)
+            .border_t_1()
+            .border_color(theme.border)
             .drag_over::<DraggedPage>(move |style, dragged, _, cx| {
                 if dragged.page.group_id.as_deref() == Some(target.as_str()) {
                     style

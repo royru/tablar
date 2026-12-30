@@ -93,8 +93,8 @@ It only talks to the Tablar app on the same Mac.
 * **Browser windows** are the cards at the top, with an icon for each tab, the rightmost first.
   The window that you used last comes first; scroll sideways for more. Click an icon to jump to
   that tab in its browser.
-* Pages that are open as a tab have a color, the same one everywhere in the app. All others are
-  gray.
+* Pages that are open as a tab have a color behind their icon, the same one everywhere in the
+  app. All others have gray.
 * Click a card to see its tabs in a list below, sorted by group. **Close group** closes the
   tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
   that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it
@@ -104,7 +104,7 @@ It only talks to the Tablar app on the same Mac.
   section or with the extension's context menu.
 * **Recent**, **Last used** and **Starred** list your groups: by when you last changed them, by
   when you last visited their pages, or only the starred ones. Hover over a group to see its
-  buttons, click the icon next to its title to star it and the title to
+  buttons, such as **star** and **unstar** (also the icon next to its title). Click the title to
   rename it. Drag pages to reorder them or to move them to another group. Opening several
   pages of a labelled group puts them into a tab group of the same name.
 * Select pages anywhere, with `⇧`-click for a range, then **group** them, **add selected** to

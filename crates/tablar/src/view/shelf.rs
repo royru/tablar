@@ -100,7 +100,7 @@ impl TablarView {
             body = body.child(
                 dated(div().pt(px(7.)).child(label), v_flex().children(rows), cx)
                     .border_t_1()
-                    .border_color(rgb(palette.card_rule)),
+                    .border_color(rgb(palette.card_line)),
             );
         }
 
