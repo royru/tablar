@@ -9,12 +9,12 @@ use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::Tablar;
-use tablar_core::browser::{ConnectedBrowser, OpenWindow};
+use tablar_core::browser::OpenWindow;
 use tablar_core::server::ClientId;
 
 pub(super) use self::card::ClosedTab;
 use super::TablarView;
-use super::style::plural;
+use super::style::PAGE_MARGIN;
 
 /// Window ids are only unique within their browser.
 pub(super) type WindowKey = (ClientId, i64);
@@ -33,28 +33,10 @@ pub(super) fn listed_windows(tablar: &Tablar) -> Vec<OpenWindow> {
     windows
 }
 
-/// Where `n` pages can be opened, with the labels of the buttons. Only if there are several
-/// browsers does the user have to choose one.
-pub(super) fn open_choices(tablar: &Tablar, n: usize) -> Vec<(Option<ConnectedBrowser>, String)> {
-    let browsers = tablar.browsers();
-    if browsers.len() < 2 {
-        return vec![(None, format!("open tab{}", plural(n)))];
-    }
-    browsers
-        .into_iter()
-        .map(|b| {
-            let label = format!("open in {}", b.name);
-            (Some(b), label)
-        })
-        .collect()
-}
-
 /// How many small cards are visible at a time. The half one shows that there are more.
 const VISIBLE_CARDS: f32 = 2.5;
 /// Between the cards, in pixels.
 const CARD_GAP: f32 = 10.;
-/// The margin on both sides of the page, in pixels.
-const PAGE_MARGIN: f32 = 20.;
 /// How long the row takes to scroll to a card.
 const SLIDE: Duration = Duration::from_millis(200);
 
@@ -156,18 +138,7 @@ impl TablarView {
         let open = windows
             .iter()
             .position(|w| self.open_window == Some(window_key(w)));
-        let list = open.map(|ix| {
-            let offset = self.card_scroll.offset().x.into();
-            let (left, right) = card_edges(ix, window_width.into(), offset);
-            let radius: f32 = theme.radius.into();
-            let end = f32::from(window_width) - PAGE_MARGIN;
-            self.render_list(tablar, &windows[ix], cx)
-                // no round corner where the card continues the side of the list
-                .when(left >= PAGE_MARGIN + radius, |list| {
-                    list.rounded_tl(theme.radius)
-                })
-                .when(right <= end - radius, |list| list.rounded_tr(theme.radius))
-        });
+        let list = open.map(|ix| self.render_list(tablar, &windows[ix], cx));
         let cards: Vec<AnyElement> = windows
             .iter()
             .enumerate()

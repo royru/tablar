@@ -6,6 +6,7 @@ mod logging;
 mod menu;
 mod model;
 mod platform;
+mod theme;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::component::input::{Copy, Redo, Undo};
-use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, v_flex};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 use log::{error, info, warn};
 use tablar_core::config::{Config, PORT, db_path, default_data_dir};
@@ -24,18 +25,34 @@ use tablar_core::{Tablar, server};
 use crate::model::{AppModel, ModelEvent};
 use crate::view::TablarView;
 
-/// gpui-kit's bundled icons plus the few Lucide icons Tablar adds.
+/// gpui-kit's bundled icons, but the ones that Tablar uses are its own, with square corners.
 struct AppAssets;
+
+macro_rules! icons {
+    ($($name:literal),*) => {
+        [$((
+            concat!("icons/", $name, ".svg"),
+            include_bytes!(concat!("../assets/icons/", $name, ".svg")).as_slice(),
+        )),*]
+    };
+}
+
+const ICONS: [(&str, &[u8]); 8] = icons![
+    "chevron-down",
+    "chevron-up",
+    "close",
+    "copy",
+    "plus",
+    "puzzle",
+    "search",
+    "star"
+];
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        match path {
-            "icons/puzzle.svg" => Ok(Some(
-                include_bytes!("../assets/icons/puzzle.svg")
-                    .as_slice()
-                    .into(),
-            )),
-            _ => gpui_kit::assets::Assets.load(path),
+        match ICONS.iter().find(|(name, _)| *name == path) {
+            Some((_, icon)) => Ok(Some((*icon).into())),
+            None => gpui_kit::assets::Assets.load(path),
         }
     }
 
@@ -165,7 +182,7 @@ fn main() {
     app.on_reopen(menu::show_window);
     app.run(move |cx| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        theme::init(cx);
         cx.bind_keys(shortcuts());
         cx.bind_keys(menu::shortcuts());
         menu::init(cx);
@@ -275,6 +292,7 @@ fn open_main_window(model: Entity<AppModel>, cx: &mut App) {
     let path = cx.global::<WindowPath>().0.clone();
     let options = restored_options(&path, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
+        theme::follow_system(window, cx);
         let view = cx.new(|cx| {
             remember_place(path, window, cx);
             TablarView::new(model, window, cx)
@@ -318,7 +336,8 @@ impl Render for ErrorView {
 
 fn open_error_window(message: String, cx: &mut App) {
     cx.on_window_closed(|cx, _| cx.quit()).detach();
-    gpui_kit::open_window(window_options(520., 220., cx), cx, |_, cx| {
+    gpui_kit::open_window(window_options(520., 220., cx), cx, |window, cx| {
+        theme::follow_system(window, cx);
         cx.new(|_| ErrorView(message.into()))
     })
     .detach_and_log_err(cx);

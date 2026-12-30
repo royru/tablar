@@ -7,6 +7,7 @@
 //! spread over the modules below.
 
 mod browser;
+mod browser_button;
 mod commands;
 mod history;
 mod panel;
@@ -17,15 +18,15 @@ mod shelf;
 mod style;
 #[cfg(test)]
 mod tests;
+mod tile;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Copy, Input, InputEvent, InputState, Redo, Undo};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::browser::OpenTab;
@@ -37,14 +38,16 @@ use self::commands::Message;
 use self::panel::PANEL_SPACE;
 use self::scroll::NestedScroll;
 use self::selection::{Selected, visible_groups};
-use self::style::section_title;
+use self::style::PAGE_MARGIN;
+use self::tile::TabColors;
 use crate::favicons::FaviconCache;
 use crate::menu::{Minimize, Zoom};
 use crate::model::{AppModel, ModelEvent};
+use crate::theme::palette;
 use crate::{
     CloseWindow, CursorDown, CursorUp, Escape, ExtendDown, ExtendUp, FocusSearch, GoToResults,
     GroupSelection, OpenGroup, OpenPage, SortByModification, SortByUsage, StarredOnly,
-    ToggleBrowser, TogglePage, ToggleShelf,
+    ToggleBrowser, TogglePage, ToggleShelf, platform,
 };
 
 /// How many pages of a group show before "+ n more".
@@ -83,8 +86,8 @@ pub struct TablarView {
     card_scroll: ScrollHandle,
     /// the tabs of each window at the last change
     known_tabs: HashMap<WindowKey, Vec<OpenTab>>,
-    /// index into `GROUP_COLORS`, for the groups that had open tabs
-    group_colors: HashMap<String, usize>,
+    /// of the open pages
+    tab_colors: TabColors,
     /// just closed: their icons are still fading out
     closed_tabs: Vec<ClosedTab>,
     shelf_expanded: bool,
@@ -95,6 +98,16 @@ pub struct TablarView {
     shelf_scroll: NestedScroll,
     selection_scroll: ScrollHandle,
     page_scroll: ScrollHandle,
+    /// the app that macOS opens web pages with
+    default_browser: Option<String>,
+    /// the menu with browsers that a button has
+    open_menu: Option<SharedString>,
+    /// whether it is above its button
+    menu_above: bool,
+    /// as wide as the button under the pointer
+    menu_width: Rc<Cell<Pixels>>,
+    /// how many were closed by choosing something
+    menus_closed: usize,
     /// The row last clicked or reached with the keyboard.
     cursor: Option<String>,
     /// Only the keyboard shows the cursor.
@@ -118,8 +131,11 @@ impl TablarView {
             cx.new(|cx| InputState::new(window, cx).placeholder("describe this group"));
 
         let subscriptions = vec![
+            // it may have been changed in the meantime
+            cx.observe_window_activation(window, |this, _, _| this.find_default_browser()),
             cx.observe(&model, |this, _, cx| {
                 this.note_closed_tabs(cx);
+                this.color_tabs(cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -189,7 +205,7 @@ impl TablarView {
             open_window: None,
             card_scroll: ScrollHandle::new(),
             known_tabs: HashMap::new(),
-            group_colors: HashMap::new(),
+            tab_colors: TabColors::default(),
             closed_tabs: Vec::new(),
             shelf_expanded: false,
             expanded_groups: HashSet::new(),
@@ -199,6 +215,11 @@ impl TablarView {
             shelf_scroll: NestedScroll::default(),
             selection_scroll: ScrollHandle::new(),
             page_scroll: ScrollHandle::new(),
+            default_browser: None,
+            open_menu: None,
+            menu_above: false,
+            menu_width: Rc::default(),
+            menus_closed: 0,
             cursor: None,
             cursor_visible: false,
             reveal: Rc::default(),
@@ -221,7 +242,16 @@ impl TablarView {
         // the window may have been opened because the extension asked to curate pages
         let pending = model.update(cx, |m, _| m.take_pending_selection());
         view.select_urls(pending, cx);
+        view.color_tabs(cx);
+        view.find_default_browser();
         view
+    }
+
+    fn find_default_browser(&mut self) {
+        // tests must not depend on the settings of the computer
+        if !cfg!(test) {
+            self.default_browser = platform::default_browser();
+        }
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -345,6 +375,7 @@ impl Render for TablarView {
             .map(|toast| toast.absolute().left_5().bottom_5());
         let search = Input::new(&self.search)
             .large()
+            .bg(rgb(palette(cx).field))
             .cleanable(true)
             .prefix(
                 Icon::new(IconName::Search)
@@ -430,7 +461,7 @@ impl Render for TablarView {
                         .track_scroll(&self.page_scroll)
                         .child(
                             v_flex()
-                                .px_5()
+                                .px(px(PAGE_MARGIN))
                                 // room to scroll the last group above the floating panel
                                 .pb(if panel.is_some() {
                                     px(PANEL_SPACE)
@@ -466,39 +497,4 @@ fn move_area() -> Div {
                 window.start_window_move();
             }
         })
-}
-
-impl TablarView {
-    /// The title of a section, with a button to expand it.
-    fn section_header(
-        &self,
-        title: &'static str,
-        (id, expanded, what): (&'static str, bool, &'static str),
-        on_toggle: impl Fn(&mut Self) + 'static,
-        cx: &Context<Self>,
-    ) -> Div {
-        h_flex()
-            .justify_between()
-            .items_center()
-            .child(section_title(title, cx))
-            .child(
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .icon(if expanded {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .label(if expanded {
-                        format!("minimize {what}")
-                    } else {
-                        format!("expand {what}")
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        on_toggle(this);
-                        cx.notify();
-                    })),
-            )
-    }
 }

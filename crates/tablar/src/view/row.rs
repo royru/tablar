@@ -1,27 +1,30 @@
-//! Page rows. They look the same everywhere: one line with title | URL columns, and badges as
-//! dots that turn into labels, next to actions, on hover.
+//! Page rows. They look the same everywhere: one line with a tile, the title and the URL, and
+//! actions on hover.
 
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::browser::OpenTab;
 use tablar_core::{Group, Tablar, urls};
 
 use super::TablarView;
-use super::browser::open_choices;
+use super::browser_button::Label;
 use super::panel::PANEL_SPACE;
 use super::scroll::scroll_into;
 use super::selection::Selected;
-use super::style::{
-    CARD_BORDER, CARD_ROW, OPEN, SELECTED, action_button, badge, dot, field_background, highlighted,
-};
+use super::style::{action_button, highlighted};
+use crate::theme::palette;
 
 pub(super) const ROW_HEIGHT: f32 = 30.;
+/// How far the background of a row goes beyond its line on both sides.
+const OVERHANG: f32 = 6.;
+/// The part of a row that belongs to the title. The rest is for the URL.
+const TITLE_WIDTH: f32 = 0.6;
 
 /// Where a page row is shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
-    /// Only open tabs, so there are no URL column and no "open" badge.
+    /// Only open tabs, so there is no URL column.
     Browser,
     Shelf,
     Group,
@@ -34,7 +37,6 @@ pub(super) struct Row {
     pub(super) place: Place,
     pub(super) page: Selected,
     pub(super) title: String,
-    pub(super) border: bool,
     pub(super) actions: Vec<AnyElement>,
     /// shown after the title
     pub(super) tags: Vec<AnyElement>,
@@ -56,7 +58,6 @@ impl Row {
                 url: url.to_owned(),
             },
             title,
-            border: true,
             actions: Vec::new(),
             tags: Vec::new(),
         }
@@ -102,7 +103,6 @@ impl Render for DragLabel {
                     .truncate()
                     .px_2()
                     .py_1()
-                    .rounded_md()
                     .bg(theme.popover)
                     .border_1()
                     .border_color(theme.border)
@@ -115,27 +115,7 @@ impl Render for DragLabel {
 }
 
 impl TablarView {
-    pub(super) fn render_favicon(&mut self, tablar: &Tablar, url: &str, cx: &App) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let globe = move || {
-            Icon::new(IconName::Globe)
-                .small()
-                .text_color(muted)
-                .into_any_element()
-        };
-        match tablar.favicon(url).and_then(|f| self.favicons.get(&f)) {
-            // some favicons are valid for browsers but not for gpui's decoder
-            Some(image) => img(image)
-                .size_4()
-                .flex_none()
-                .with_fallback(globe)
-                .into_any_element(),
-            None => globe(),
-        }
-    }
-
-    /// A one-line page row: favicon | title | URL. Badges are dots that turn
-    /// into labels on hover, next to the row's actions. Clicking toggles selection.
+    /// A one-line page row: tile | title | URL. Clicking toggles selection.
     pub(super) fn render_row(
         &mut self,
         tablar: &Tablar,
@@ -143,23 +123,36 @@ impl TablarView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let selected = self.selection.contains(&row.page);
+        let palette = palette(cx);
         let show_url = row.place != Place::Browser;
         let (surface, line): (Hsla, Hsla) = match row.place {
-            Place::Browser => (field_background(cx), theme.border),
-            Place::Shelf | Place::Panel => (rgb(CARD_ROW).into(), rgb(CARD_BORDER).into()),
+            Place::Browser => (rgb(palette.field).into(), theme.border),
+            Place::Shelf | Place::Panel => {
+                (rgb(palette.card).into(), rgb(palette.card_line).into())
+            }
             Place::Group => (theme.background, theme.border),
         };
         let open = show_url && tablar.is_open(&row.page.url);
         let cursor = row.place != Place::Panel && self.is_cursor(&row.id);
         // in the panel, all rows are selected
-        let (background, hover) = if selected && row.place != Place::Panel {
-            let yellow = Hsla::from(rgb(SELECTED));
-            (yellow.opacity(0.07), yellow.opacity(0.12))
+        let selected = row.place != Place::Panel && self.selection.contains(&row.page);
+        let (background, hover) = if selected {
+            let fill = Hsla::from(rgb(palette.selected_fill));
+            let opacity = palette.selected_opacity;
+            (fill.opacity(opacity), fill.opacity(opacity * 1.5))
         } else {
-            (transparent_black(), theme.list_hover)
+            (transparent_black(), theme.foreground.opacity(0.05))
         };
-        let icon = self.render_favicon(tablar, &row.page.url, cx);
+        // the list in the panel cuts off what is outside
+        let overhang = px(if row.place == Place::Panel {
+            0.
+        } else {
+            -OVERHANG
+        });
+        let tile = self.render_tile(tablar, &row.page.url, row.place, cx);
+
+        let open_id = format!("{}-open", row.id);
+        let menu_open = self.is_menu_open(&open_id);
 
         if show_url {
             let mut actions = Vec::new();
@@ -174,52 +167,29 @@ impl TablarView {
                         .into_any_element(),
                 );
             }
-            for (browser, label) in open_choices(tablar, 1) {
-                // with one browser there is a choice between opening and closing
-                if browser
-                    .as_ref()
-                    .map_or(open, |b| tablar.is_open_in(b.client, &row.page.url))
-                {
-                    continue;
-                }
+            let mut browsers = tablar.browsers();
+            browsers.retain(|b| !tablar.is_open_in(b.client, &row.page.url));
+            if !(open && browsers.is_empty()) {
                 let page = row.page.url.clone();
-                actions.push(
-                    action_button(format!("{}-{label}", row.id), label, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_pages(vec![page.clone()], browser.as_ref(), cx);
-                        }))
-                        .into_any_element(),
-                );
+                actions.push(self.browser_button(
+                    open_id.clone(),
+                    Label::Open("open tab"),
+                    browsers,
+                    action_button,
+                    move |this, browser, cx| this.open_pages(vec![page.clone()], browser, cx),
+                    cx,
+                ));
             }
             row.actions.splice(0..0, actions);
         }
 
-        let mut badges: Vec<(&'static str, u32)> = Vec::new();
-        if selected {
-            badges.push(("selected", SELECTED));
-        }
-        if open {
-            badges.push(("open", OPEN));
-        }
-
         let hover_group = SharedString::from(format!("row-{}", row.id));
         let words = &self.words;
-        // the padding is inside, so that the columns are equally wide with and without dots
-        let cell = |text: String, dots: usize| {
-            div().flex_1().min_w_0().px(px(5.)).child(
-                div()
-                    .when(dots > 0, |text| text.pr(px(dots as f32 * 18. + 1.)))
-                    .truncate()
-                    .child(highlighted(text, words, cx)),
-            )
-        };
-        // the last text ends before the dots
-        let dots = badges.len();
-        let title_dots = if show_url || !row.tags.is_empty() {
-            0
-        } else {
-            dots
+        let cell = |text: String| {
+            div()
+                .min_w_0()
+                .truncate()
+                .child(highlighted(text, words, cx))
         };
         let url = urls::without_protocol(&row.page.url).to_owned();
         let dragged = DraggedPage {
@@ -241,10 +211,10 @@ impl TablarView {
             .items_center()
             .h(px(ROW_HEIGHT))
             .flex_none()
-            .when(row.border, |r| r.border_b_1().border_color(line))
+            .gap_2()
+            .border_b_1()
+            .border_color(line)
             .cursor_pointer()
-            .bg(if cursor { hover } else { background })
-            .hover(|s| s.bg(hover))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if row.place == Place::Panel {
                     this.toggle(page.clone(), cx);
@@ -259,27 +229,36 @@ impl TablarView {
                 })
             })
             .when_some(drop_target, |r, target| self.drop_zone(r, target, cx))
-            .when(cursor, |r| r.child(self.cursor_mark(row.place, cx)))
             .child(
                 div()
-                    .flex_none()
-                    .w(px(ROW_HEIGHT))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon),
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(overhang)
+                    .right(overhang)
+                    .bg(if cursor || menu_open {
+                        hover
+                    } else {
+                        background
+                    })
+                    .group_hover(hover_group.clone(), |s| s.bg(hover))
+                    .when(selected, |b| {
+                        b.border_l_2().border_color(rgb(palette.selected))
+                    }),
             )
+            .when(cursor, |r| r.child(self.cursor_mark(row.place, cx)))
+            .child(tile)
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .child(
-                        cell(row.title, title_dots)
-                            .when(show_url, |c| c.border_r_1().border_color(line)),
-                    )
+                    .child(if show_url {
+                        cell(row.title).flex_none().w(relative(TITLE_WIDTH)).pr_3()
+                    } else {
+                        cell(row.title).flex_1()
+                    })
                     .when(!row.tags.is_empty(), |r| {
                         r.child(
                             h_flex()
@@ -287,31 +266,19 @@ impl TablarView {
                                 .max_w(relative(0.5))
                                 .gap_1()
                                 .pl_2()
-                                // next to the dot of selected rows
-                                .pr(px(if selected { 24. } else { 6. }))
                                 .children(row.tags),
                         )
                     })
                     .when(show_url, |r| {
-                        r.child(cell(url, dots).text_color(theme.muted_foreground))
+                        r.child(
+                            cell(url)
+                                .flex_1()
+                                .text_size(px(13.))
+                                .text_color(theme.muted_foreground),
+                        )
                     }),
             )
-            // badge dots, hidden while hovering
-            .when(!badges.is_empty(), |r| {
-                r.child(
-                    h_flex()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .pr_1p5()
-                        .gap_1p5()
-                        .items_center()
-                        .group_hover(hover_group.clone(), |s| s.opacity(0.))
-                        .children(badges.iter().map(|(_, color)| dot(*color, 12.))),
-                )
-            })
-            // badge labels and actions, shown while hovering
+            // shown while hovering, over the end of the text
             .child(
                 div()
                     .absolute()
@@ -319,16 +286,15 @@ impl TablarView {
                     .bottom_0()
                     .right_0()
                     .bg(surface)
-                    .opacity(0.)
+                    .when(!menu_open, |b| b.opacity(0.))
                     .group_hover(hover_group, |s| s.opacity(1.))
                     .child(
                         h_flex()
                             .h_full()
                             .items_center()
-                            .gap_1()
-                            .px_1()
+                            .gap(px(1.))
+                            .pl_3()
                             .bg(hover)
-                            .children(badges.iter().map(|(text, color)| badge(text, *color)))
                             .children(row.actions),
                     ),
             )
@@ -405,7 +371,7 @@ impl TablarView {
             |_, _, _, _| {},
         )
         .absolute()
-        .left_0()
+        .left(px(-OVERHANG))
         .top_0()
         .bottom_0()
         .w(px(2.))
