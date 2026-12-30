@@ -445,3 +445,44 @@ fn pages_open_in_the_default_browser_if_connected(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui_kit::test]
+fn tabs_move_to_the_most_likely_other_browser(cx: &mut TestAppContext) {
+    let mut tablar = Tablar::open(Store::open_in_memory().unwrap(), Config::default()).unwrap();
+    // the higher, the later it was used
+    for (client, name, used) in [
+        (1, "Google Chrome", 30.),
+        (2, "Firefox", 10.),
+        (3, "Arc", 20.),
+    ] {
+        let windows = vec![Window {
+            id: 1,
+            focused: false,
+            tabs: vec![Tab {
+                id: 1,
+                url: format!("https://{client}.com"),
+                active: true,
+                last_accessed: Some(used),
+                ..Default::default()
+            }],
+        }];
+        let name = name.into();
+        tablar
+            .handle_message(client, Inbound::Browser { name, windows })
+            .unwrap();
+    }
+    let (view, cx) = open_view(tablar, cx);
+    for (default, from, to) in [
+        (Some("Firefox"), 1, "Firefox"),
+        (Some("Firefox"), 2, "Chrome"),
+        (Some("Safari"), 1, "Arc"),
+        (None, 3, "Chrome"),
+    ] {
+        view.update(cx, |view, cx| {
+            view.default_browser = default.map(str::to_owned);
+            let mut others = view.model.read(cx).tablar().browsers();
+            others.retain(|b| b.client != from);
+            assert_eq!(view.likely_browser(&others, cx).unwrap().name, to);
+        });
+    }
+}

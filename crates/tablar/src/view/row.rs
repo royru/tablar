@@ -8,6 +8,7 @@ use tablar_core::browser::OpenTab;
 use tablar_core::{Group, Tablar, urls};
 
 use super::TablarView;
+use super::browser_button::Label;
 use super::panel::PANEL_SPACE;
 use super::scroll::scroll_into;
 use super::selection::Selected;
@@ -170,9 +171,9 @@ impl TablarView {
             browsers.retain(|b| !tablar.is_open_in(b.client, &row.page.url));
             if !(open && browsers.is_empty()) {
                 let page = row.page.url.clone();
-                actions.push(self.open_button(
+                actions.push(self.browser_button(
                     open_id.clone(),
-                    "open tab",
+                    Label::Open("open tab"),
                     browsers,
                     action_button,
                     move |this, browser, cx| this.open_pages(vec![page.clone()], browser, cx),

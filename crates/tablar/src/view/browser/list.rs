@@ -3,15 +3,24 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
-use tablar_core::browser::{OpenTab, OpenWindow};
+use tablar_core::browser::{ConnectedBrowser, OpenTab, OpenWindow};
+use tablar_core::server::ClientId;
 use tablar_core::{Group, Tablar};
 
 use super::{WindowKey, card_border, window_key};
 use crate::theme::{MEDIUM, palette};
 use crate::view::TablarView;
+use crate::view::browser_button::Label;
 use crate::view::row::{Place, Row, tab_row_id};
 use crate::view::selection::Selected;
 use crate::view::style::{action_button, bar_button, button_bar, group_name, group_tag};
+
+/// Where the tabs of a browser can be moved.
+fn other_browsers(tablar: &Tablar, client: ClientId) -> Vec<ConnectedBrowser> {
+    let mut browsers = tablar.browsers();
+    browsers.retain(|b| b.client != client);
+    browsers
+}
 
 impl TablarView {
     /// The tabs of the open window, sorted by group.
@@ -55,16 +64,16 @@ impl TablarView {
                 url: t.url.clone(),
             })
             .collect();
-        let others = tablar.browsers().into_iter().filter(|b| b.client != client);
-        let moves = others.map(|browser| {
-            let tabs = w.tabs.clone();
-            bar_button(
-                format!("move-window-{client}-{window_id}-{}", browser.client),
-                format!("move window to {}", browser.name),
+        let others = other_browsers(tablar, client);
+        let tabs = w.tabs.clone();
+        let move_window = (!others.is_empty()).then(|| {
+            self.browser_button(
+                format!("move-window-{client}-{window_id}"),
+                Label::Move("move window to"),
+                others,
+                bar_button,
+                move |this, to, cx| this.move_tabs(tabs.clone(), None, to, cx),
                 cx,
-            )
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.move_tabs(tabs.clone(), None, &browser, cx)),
             )
         });
         let buttons = button_bar()
@@ -78,7 +87,7 @@ impl TablarView {
                 .on_click(cx.listener(move |this, _, _, cx| this.select(select_all.clone(), cx))),
             )
             .children(shelve_all)
-            .children(moves)
+            .children(move_window)
             .child(
                 bar_button(
                     format!("close-window-{client}-{window_id}"),
@@ -164,17 +173,16 @@ impl TablarView {
         };
         let id = group.map_or("", |group| &group.id);
         let label = group.map(|group| group.label.clone());
-        let others = tablar.browsers().into_iter().filter(|b| b.client != client);
-        let moves = others.map(|browser| {
-            let (tabs, label) = (tabs.clone(), label.clone());
-            action_button(
-                format!("move-group-{client}-{window_id}-{}-{id}", browser.client),
-                format!("move to {}", browser.name),
+        let others = other_browsers(tablar, client);
+        let move_tabs = (!others.is_empty()).then(|| {
+            self.browser_button(
+                format!("move-group-{client}-{window_id}-{id}"),
+                Label::Move("move to"),
+                others,
+                action_button,
+                move |this, to, cx| this.move_tabs(tabs.clone(), label.clone(), to, cx),
                 cx,
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.move_tabs(tabs.clone(), label.clone(), &browser, cx)
-            }))
         });
         h_flex()
             .h(px(30.))
@@ -183,7 +191,12 @@ impl TablarView {
             .gap_2()
             .items_center()
             .child(h_flex().flex_1().min_w_0().child(title))
-            .child(button_bar().flex_none().children(moves).child(last_button))
+            .child(
+                button_bar()
+                    .flex_none()
+                    .children(move_tabs)
+                    .child(last_button),
+            )
     }
 
     /// A tab in the list. `section` is the group that it is shown under.

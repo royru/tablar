@@ -9,6 +9,7 @@ use gpui_kit::*;
 use tablar_core::timefmt::{date_label, short_date};
 use tablar_core::{Group, Tablar};
 
+use super::browser_button::Label;
 use super::row::{DraggedPage, Place, Row, group_row_id};
 use super::selection::Selected;
 use super::style::{Tone, Toned, bar_button, button_bar, dated, heading, highlighted, plural};
@@ -218,9 +219,9 @@ impl TablarView {
         let urls = group.pages.clone();
         let open_id = format!("open-{id}");
         let menu_open = self.is_menu_open(&open_id);
-        let open = self.open_button(
+        let open = self.browser_button(
             open_id,
-            "open group",
+            Label::Open("open group"),
             tablar.browsers(),
             bar_button,
             move |this, browser, cx| this.open_pages(urls.clone(), browser, cx),

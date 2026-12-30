@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tablar_core::Tablar;
 
+use super::browser_button::Label;
 use super::row::{Place, ROW_HEIGHT, Row};
 use super::style::{Tone, Toned, action_button, bar_button, button_bar, kbd};
 use super::{Panel, TablarView};
@@ -80,9 +81,9 @@ impl TablarView {
                                 cx.listener(|this, _, window, cx| this.start_new_group(window, cx)),
                             ),
                     )
-                    .child(self.open_button(
+                    .child(self.browser_button(
                         "panel-open".into(),
-                        if many { "open tabs" } else { "open tab" },
+                        Label::Open(if many { "open tabs" } else { "open tab" }),
                         tablar.browsers(),
                         bar_button,
                         |this, browser, cx| this.open_selected(browser, cx),

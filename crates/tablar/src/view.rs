@@ -7,9 +7,9 @@
 //! spread over the modules below.
 
 mod browser;
+mod browser_button;
 mod commands;
 mod history;
-mod open;
 mod panel;
 mod row;
 mod scroll;
@@ -100,10 +100,12 @@ pub struct TablarView {
     page_scroll: ScrollHandle,
     /// the app that macOS opens web pages with
     default_browser: Option<String>,
-    /// the menu of an "open" button
+    /// the menu with browsers that a button has
     open_menu: Option<SharedString>,
     /// whether it is above its button
     menu_above: bool,
+    /// as wide as the button under the pointer
+    menu_width: Rc<Cell<Pixels>>,
     /// how many were closed by choosing something
     menus_closed: usize,
     /// The row last clicked or reached with the keyboard.
@@ -216,6 +218,7 @@ impl TablarView {
             default_browser: None,
             open_menu: None,
             menu_above: false,
+            menu_width: Rc::default(),
             menus_closed: 0,
             cursor: None,
             cursor_visible: false,

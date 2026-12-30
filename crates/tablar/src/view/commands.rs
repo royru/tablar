@@ -136,9 +136,12 @@ impl TablarView {
         &mut self,
         mut tabs: Vec<OpenTab>,
         label: Option<String>,
-        to: &ConnectedBrowser,
+        to: Option<&ConnectedBrowser>,
         cx: &mut Context<Self>,
     ) {
+        let Some(to) = to else {
+            return;
+        };
         // the list starts with the last one
         tabs.reverse();
         let n = tabs.len();

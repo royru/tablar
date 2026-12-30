@@ -99,7 +99,8 @@ It only talks to the Tablar app on the same Mac.
   tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
   that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it
   or close it. **Move to…** reopens a group, or the whole window, in a new window of another
-  browser and then closes it in the first one.
+  browser and then closes it in the first one. With three or more browsers, hover over the button
+  to choose another one.
 * **Shelf**: pages captured on their own (unlabeled single-page groups), from the browser
   section or with the extension's context menu.
 * **Recent**, **Last used** and **Starred** list your groups: by when you last changed them, by
