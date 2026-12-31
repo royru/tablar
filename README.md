@@ -148,7 +148,7 @@ openTabsInNewWindow: false   # open pages in a new browser window
 ## Development
 
 ```sh
-cargo dev               # run the app on target/dev-data (empty at first)
+cargo dev               # run the app on data/ (empty at first)
 cargo test --workspace
 ```
 

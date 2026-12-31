@@ -7,14 +7,22 @@ All paths and commands are relative to the root of the repository.
 Requires the toolchain pinned in `rust-toolchain.toml` (installed automatically by rustup).
 
 ```sh
-cargo dev               # run the app on target/dev-data (empty at first)
+cargo dev               # run the app on data/ (empty at first)
 cargo test --workspace
 ```
 
 `cargo dev` is an alias in `.cargo/config.toml`. The browser extension only connects to port
 8083, so quit an installed Tablar first.
 
-The dev data folder is never the real one, and `cargo clean` deletes it.
+`data/` is ignored by Git. To work on a copy of your real data, quit the dev app and run this
+(it replaces the dev data):
+
+```sh
+rm -rf data && mkdir -m 700 data
+sqlite3 -readonly ~/Library/Application\ Support/tablar/tablar.sqlite ".backup data/tablar.sqlite"
+```
+
+A plain `cargo run` uses the real data folder.
 
 Dependencies are optimized even in dev builds (see `Cargo.toml`), so the debug app is
 responsive, and only our own crates are rebuilt after a change (about a second).
