@@ -15,6 +15,9 @@
 *.sqlite-shm
 *.sqlite-wal
 
+# The data folder of `cargo dev`
+/data/
+
 # Type checking for the browser extension
 node_modules/
 
