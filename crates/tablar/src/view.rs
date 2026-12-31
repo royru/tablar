@@ -9,6 +9,7 @@
 mod browser;
 mod browser_button;
 mod commands;
+mod group_colors;
 mod history;
 mod panel;
 mod row;
@@ -35,11 +36,11 @@ use tablar_core::search;
 
 use self::browser::{ClosedTab, WindowKey};
 use self::commands::Message;
+use self::group_colors::GroupColors;
 use self::panel::PANEL_SPACE;
 use self::scroll::NestedScroll;
 use self::selection::{Selected, visible_groups};
 use self::style::PAGE_MARGIN;
-use self::tile::TabColors;
 use crate::favicons::FaviconCache;
 use crate::menu::{Minimize, Zoom};
 use crate::model::{AppModel, ModelEvent};
@@ -86,8 +87,8 @@ pub struct TablarView {
     card_scroll: ScrollHandle,
     /// the tabs of each window at the last change
     known_tabs: HashMap<WindowKey, Vec<OpenTab>>,
-    /// of the open pages
-    tab_colors: TabColors,
+    /// of the open groups
+    group_colors: GroupColors,
     /// just closed: their icons are still fading out
     closed_tabs: Vec<ClosedTab>,
     shelf_expanded: bool,
@@ -135,7 +136,7 @@ impl TablarView {
             cx.observe_window_activation(window, |this, _, _| this.find_default_browser()),
             cx.observe(&model, |this, _, cx| {
                 this.note_closed_tabs(cx);
-                this.color_tabs(cx);
+                this.color_groups(cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -205,7 +206,7 @@ impl TablarView {
             open_window: None,
             card_scroll: ScrollHandle::new(),
             known_tabs: HashMap::new(),
-            tab_colors: TabColors::default(),
+            group_colors: GroupColors::default(),
             closed_tabs: Vec::new(),
             shelf_expanded: false,
             expanded_groups: HashSet::new(),
@@ -242,7 +243,7 @@ impl TablarView {
         // the window may have been opened because the extension asked to curate pages
         let pending = model.update(cx, |m, _| m.take_pending_selection());
         view.select_urls(pending, cx);
-        view.color_tabs(cx);
+        view.color_groups(cx);
         view.find_default_browser();
         view
     }

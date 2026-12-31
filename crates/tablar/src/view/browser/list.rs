@@ -13,7 +13,9 @@ use crate::view::TablarView;
 use crate::view::browser_button::Label;
 use crate::view::row::{Place, Row, tab_row_id};
 use crate::view::selection::Selected;
-use crate::view::style::{action_button, bar_button, button_bar, group_name, group_tag};
+use crate::view::style::{
+    action_button, bar_button, button_bar, group_label, group_name, group_tag,
+};
 
 /// Where the tabs of a browser can be moved.
 fn other_browsers(tablar: &Tablar, client: ClientId) -> Vec<ConnectedBrowser> {
@@ -146,8 +148,9 @@ impl TablarView {
             Some(group) => {
                 let close = tabs.clone();
                 (
-                    div()
-                        .truncate()
+                    self.group_colors
+                        .get(&group.id)
+                        .map_or(div().truncate(), group_label)
                         .font_weight(MEDIUM)
                         .child(group_name(group))
                         .into_any_element(),

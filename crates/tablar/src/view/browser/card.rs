@@ -16,7 +16,6 @@ use super::{CARD_GAP, WindowKey, card_border, listed_windows, window_key};
 use crate::theme::{MEDIUM, palette};
 use crate::view::TablarView;
 use crate::view::row::Place;
-use crate::view::style::plural;
 use crate::view::tile::TILE_SIZE;
 
 /// How long the icon of a tab takes to appear or disappear.
@@ -30,22 +29,37 @@ pub(in crate::view) struct ClosedTab {
     tab: OpenTab,
 }
 
-/// Between the tiles of the tabs, in pixels.
-const TILE_GAP: f32 = 7.;
+/// Around the tiles of a group, and between them.
+const BOX_PADDING: f32 = 4.;
+/// A tile with its part of the box around it.
+const BOX_SIZE: f32 = TILE_SIZE + 2. * BOX_PADDING;
+const BOX_GAP: f32 = 6.;
+/// The room for "+12".
+const MORE_WIDTH: f32 = 28.;
 
-/// How many tiles fit on a small card, next to its padding and border.
-fn icons_on(card_width: f32) -> usize {
-    (((card_width - 22. + TILE_GAP) / (TILE_SIZE + TILE_GAP)) as usize).max(2)
+/// How wide the boxes with some tabs are. `groups` has a number for the group of each tab.
+fn boxes_width(groups: &[usize]) -> f32 {
+    let boxes = groups.chunk_by(|a, b| a == b).count() as f32;
+    let tiles = groups.len() as f32 * (TILE_SIZE + BOX_PADDING);
+    tiles + boxes * (BOX_PADDING + BOX_GAP) - BOX_GAP
 }
 
-/// Which of `n` tabs get an icon: all if there is `room`, or else as many as fit next to
-/// "+12", and always the active one.
-fn shown_icons(n: usize, active: usize, room: usize) -> Range<usize> {
-    if n <= room {
-        return 0..n;
+/// Which tabs get an icon: all if they fit, or else as many as fit next to "+12", and always
+/// the active one.
+fn shown_icons(groups: &[usize], active: usize, width: f32) -> Range<usize> {
+    if boxes_width(groups) <= width {
+        return 0..groups.len();
     }
-    let start = (active + 1).saturating_sub(room - 1);
-    start..start + room - 1
+    let fits =
+        |range: &Range<usize>| boxes_width(&groups[range.clone()]) + BOX_GAP + MORE_WIDTH <= width;
+    let mut shown = 0..active + 1;
+    while shown.len() > 1 && !fits(&shown) {
+        shown.start += 1;
+    }
+    while shown.end < groups.len() && fits(&(shown.start..shown.end + 1)) {
+        shown.end += 1;
+    }
+    shown
 }
 
 impl TablarView {
@@ -63,16 +77,18 @@ impl TablarView {
         let key = window_key(w);
         let (client, window_id) = key;
         let open = self.open_window == Some(key);
-        let n = w.tabs.len();
-        let mut details = format!("{} · {n} tab{}", w.browser.name, plural(n));
-        if let Some(t) = w.last_focused {
+        let mut details = w.browser.name.clone();
+        // on the cards of a narrow window, the title needs the room
+        if let Some(t) = w.last_focused.filter(|_| width >= 220.) {
             details += &format!(" · {}", ago_label(t, now));
         }
         let header = v_flex()
             .id(SharedString::from(format!("window-{client}-{window_id}")))
             .debug_selector(|| format!("window-{client}-{window_id}"))
             .px_2p5()
-            .py_1p5()
+            .pt_1p5()
+            .pb_2p5()
+            .gap_1p5()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_window(key, cx)))
             .child(
@@ -88,6 +104,15 @@ impl TablarView {
                             .child(w.title.clone()),
                     )
                     .child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(0.55))
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(details),
+                    )
+                    .child(
                         Icon::new(if open {
                             IconName::ChevronUp
                         } else {
@@ -97,17 +122,8 @@ impl TablarView {
                         .text_color(theme.muted_foreground),
                     ),
             )
-            .child(
-                div()
-                    .truncate()
-                    .text_color(theme.muted_foreground)
-                    .child(details),
-            )
-            .child(
-                self.render_icons(tablar, w, icons_on(width), cx)
-                    .pt_2()
-                    .pb_5(),
-            );
+            // next to the padding and the border
+            .child(self.render_icons(tablar, w, width - 22., cx));
         v_flex()
             .flex_none()
             .w(px(width))
@@ -147,66 +163,82 @@ impl TablarView {
             cx.background_executor().timer(FADE).await;
             let _ = this.update(cx, |this, cx| {
                 this.closed_tabs.retain(|c| !closed.contains(&c.tab.tab_id));
-                this.color_tabs(cx);
+                this.color_groups(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Gives every open page a color.
-    pub(in crate::view) fn color_tabs(&mut self, cx: &Context<Self>) {
-        let windows = self.model.read(cx).tablar().open_windows();
-        let open = windows.iter().flat_map(|w| &w.tabs);
-        // until their icons have faded out
-        let closed = self.closed_tabs.iter().map(|c| &c.tab);
-        let urls = open.chain(closed).map(|tab| tab.url.as_str());
-        self.tab_colors.update(urls);
+    /// The tabs of a window with those that were just closed, where they were.
+    pub(in crate::view) fn with_closed_tabs(&self, w: &OpenWindow) -> Vec<OpenTab> {
+        let mut tabs = w.tabs.clone();
+        let key = window_key(w);
+        for closed in self.closed_tabs.iter().filter(|c| c.window == key) {
+            tabs.insert(closed.ix.min(tabs.len()), closed.tab.clone());
+        }
+        tabs
     }
 
-    /// The favicons of a window's tabs. Clicking one shows the tab in its browser.
+    /// The favicons of a window's tabs, with a box around those of each group. Clicking one
+    /// shows the tab in its browser.
     fn render_icons(
         &mut self,
         tablar: &Tablar,
         w: &OpenWindow,
-        room: usize,
+        width: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let active = w.tabs.iter().position(|t| t.active).unwrap_or(0);
-        let shown = shown_icons(w.tabs.len(), active, room);
-        let hidden = w.tabs.len() - shown.len();
-        let mut icons: Vec<AnyElement> = Vec::new();
-        for tab in &w.tabs[shown.clone()] {
-            let icon = self.render_icon(tablar, tab, cx);
-            icons.push(
-                icon.with_animation(
-                    SharedString::from(format!("fade-in-{}-{}", tab.client, tab.tab_id)),
-                    Animation::new(FADE).with_easing(ease_in_out),
-                    |icon, delta| icon.opacity(delta),
-                )
-                .into_any_element(),
-            );
+        // in the same order as in the list
+        let sections = tablar.sections(self.with_closed_tabs(w));
+        let mut tabs = Vec::new();
+        let mut groups = Vec::new();
+        let mut colors = Vec::new();
+        for (ix, (group, section)) in sections.into_iter().enumerate() {
+            colors.push(group.and_then(|group| self.group_colors.get(&group.id)));
+            groups.extend(section.iter().map(|_| ix));
+            tabs.extend(section);
         }
-        if hidden == 0 {
-            let key = window_key(w);
-            let closed: Vec<_> = self
-                .closed_tabs
-                .iter()
-                .filter(|c| c.window == key)
-                .collect();
-            let closed: Vec<_> = closed.into_iter().map(|c| (c.ix, c.tab.clone())).collect();
-            for (ix, tab) in closed.into_iter().take(room - icons.len()) {
-                let icon = self.render_icon(tablar, &tab, cx).with_animation(
-                    SharedString::from(format!("fade-out-{}-{}", tab.client, tab.tab_id)),
-                    Animation::new(FADE).with_easing(ease_in_out),
-                    |icon, delta| icon.opacity(1. - delta),
-                );
-                icons.insert(ix.min(icons.len()), icon.into_any_element());
-            }
+        let is_open = |tab: &OpenTab| w.tabs.iter().any(|t| t.tab_id == tab.tab_id);
+        let active = tabs.iter().position(|t| t.active && is_open(t));
+        let shown = shown_icons(&groups, active.unwrap_or(0), width);
+        let hidden = tabs.iter().filter(|tab| is_open(tab)).count()
+            - tabs[shown.clone()].iter().filter(|t| is_open(t)).count();
+
+        let mut boxes: Vec<Div> = Vec::new();
+        let mut start = shown.start;
+        for chunk in groups[shown].chunk_by(|a, b| a == b) {
+            let color = colors[chunk[0]];
+            let icons = tabs[start..start + chunk.len()].iter().enumerate();
+            let icons = icons.map(|(ix, tab)| {
+                let open = is_open(tab);
+                let fade = if open { "in" } else { "out" };
+                self.render_icon(tablar, tab, open, cx)
+                    // they share the space between them
+                    .when(ix > 0, |icon| icon.ml(px(-BOX_PADDING)))
+                    .with_animation(
+                        SharedString::from(format!("fade-{fade}-{}-{}", tab.client, tab.tab_id)),
+                        Animation::new(FADE).with_easing(ease_in_out),
+                        move |icon, delta| icon.opacity(if open { delta } else { 1. - delta }),
+                    )
+            });
+            boxes.push(
+                h_flex()
+                    .flex_none()
+                    .children(icons.collect::<Vec<_>>())
+                    .map(|row| match color {
+                        Some(color) => row.bg(color),
+                        // without a box, the tiles start where the title does
+                        None if boxes.is_empty() => row.ml(px(-BOX_PADDING)),
+                        None => row,
+                    }),
+            );
+            start += chunk.len();
         }
         h_flex()
-            .gap(px(TILE_GAP))
-            .children(icons)
+            .h(px(BOX_SIZE))
+            .gap(px(BOX_GAP))
+            .children(boxes)
             .when(hidden > 0, |icons| {
                 icons.child(
                     div()
@@ -217,7 +249,13 @@ impl TablarView {
             })
     }
 
-    fn render_icon(&mut self, tablar: &Tablar, tab: &OpenTab, cx: &Context<Self>) -> Stateful<Div> {
+    fn render_icon(
+        &mut self,
+        tablar: &Tablar,
+        tab: &OpenTab,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let title = SharedString::from(if tab.title.is_empty() {
             tab.url.clone()
         } else {
@@ -225,22 +263,21 @@ impl TablarView {
         });
         let foreground = cx.theme().foreground;
         let target = tab.clone();
-        self.render_tile(tablar, &tab.url, Place::Browser, cx)
+        div()
             .id(SharedString::from(format!(
                 "icon-{}-{}",
                 tab.client, tab.tab_id
             )))
-            .relative()
-            .hover(|icon| icon.opacity(0.8))
-            .when(tab.active, |icon| {
-                icon.child(
-                    div()
-                        .absolute()
-                        .inset(px(-3.))
-                        .border_1()
-                        .border_color(foreground.opacity(0.8)),
-                )
-            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(BOX_SIZE))
+            .when(tab.active && open, |icon| icon.bg(foreground))
+            .child(
+                self.render_tile(tablar, &tab.url, Place::Browser, cx)
+                    .hover(|tile| tile.opacity(0.8)),
+            )
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 // the rest of the card expands it
@@ -253,21 +290,31 @@ impl TablarView {
 #[cfg(test)]
 mod tests {
     use super::super::card_width;
-    use super::{icons_on, shown_icons};
+    use super::{boxes_width, shown_icons};
 
     #[test]
     fn the_active_tab_always_has_an_icon() {
-        assert_eq!(shown_icons(3, 0, 8), 0..3);
-        assert_eq!(shown_icons(8, 7, 8), 0..8);
-        assert_eq!(shown_icons(20, 0, 8), 0..7);
-        assert_eq!(shown_icons(20, 6, 8), 0..7);
-        assert_eq!(shown_icons(20, 7, 8), 1..8);
-        assert_eq!(shown_icons(20, 19, 8), 13..20);
+        let width = boxes_width(&[0; 8]);
+        assert_eq!(shown_icons(&[0; 3], 0, width), 0..3);
+        assert_eq!(shown_icons(&[0; 8], 7, width), 0..8);
+        assert_eq!(shown_icons(&[0; 20], 0, width), 0..6);
+        assert_eq!(shown_icons(&[0; 20], 5, width), 0..6);
+        assert_eq!(shown_icons(&[0; 20], 6, width), 1..7);
+        assert_eq!(shown_icons(&[0; 20], 19, width), 14..20);
+        assert_eq!(shown_icons(&[0; 20], 19, 0.), 19..20);
+    }
+
+    #[test]
+    fn boxes_need_more_room() {
+        let width = boxes_width(&[0; 8]);
+        assert_eq!(shown_icons(&[0, 0, 1, 1, 2, 2, 3, 3], 0, width), 0..5);
+        assert_eq!(shown_icons(&[0, 0, 1, 1, 2, 2, 3, 3], 7, width), 3..8);
     }
 
     #[test]
     fn icons_fit_on_the_cards() {
-        assert_eq!(icons_on(card_width(760.)), 10);
-        assert_eq!(icons_on(card_width(480.)), 5, "the smallest window");
+        let icons = |window| shown_icons(&[0; 30], 0, card_width(window) - 22.).len();
+        assert_eq!(icons(760.), 9);
+        assert_eq!(icons(480.), 4, "the smallest window");
     }
 }

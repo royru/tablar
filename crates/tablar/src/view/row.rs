@@ -13,6 +13,7 @@ use super::panel::PANEL_SPACE;
 use super::scroll::scroll_into;
 use super::selection::Selected;
 use super::style::{action_button, highlighted};
+use super::tile::TILE_SIZE;
 use crate::theme::palette;
 
 pub(super) const ROW_HEIGHT: f32 = 30.;
@@ -149,6 +150,18 @@ impl TablarView {
         } else {
             -OVERHANG
         });
+        // open pages have a mark, in the color of their group
+        let mark = (open && row.place != Place::Panel).then(|| {
+            let group = row.page.group_id.as_deref();
+            let color = group.and_then(|id| self.group_colors.get(id));
+            div()
+                .absolute()
+                .left(px(-5.))
+                .top(px(5.))
+                .w(px(3.))
+                .h(px(TILE_SIZE))
+                .bg(color.unwrap_or(theme.muted_foreground))
+        });
         let tile = self.render_tile(tablar, &row.page.url, row.place, cx);
 
         let open_id = format!("{}-open", row.id);
@@ -247,6 +260,7 @@ impl TablarView {
                     }),
             )
             .when(cursor, |r| r.child(self.cursor_mark(row.place, cx)))
+            .children(mark)
             .child(tile)
             .child(
                 h_flex()

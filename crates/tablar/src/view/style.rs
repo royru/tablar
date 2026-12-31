@@ -129,12 +129,27 @@ pub(super) fn dated(date: impl IntoElement, pages: impl IntoElement, cx: &App) -
         .child(div().flex_1().min_w_0().child(pages))
 }
 
+/// The title of an open group.
+pub(super) fn group_label(color: Hsla) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .px_2()
+        .py_0p5()
+        .bg(color)
+        .text_color(white())
+}
+
 /// Text with the words of the search marked.
 pub(super) fn highlighted(text: String, words: &[String], cx: &App) -> StyledText {
-    let theme = cx.theme();
+    highlighted_in(cx.theme().foreground, text, words)
+}
+
+/// The same for the words in another color.
+pub(super) fn highlighted_in(color: Hsla, text: String, words: &[String]) -> StyledText {
     let style = HighlightStyle {
-        color: Some(theme.foreground),
-        background_color: Some(theme.foreground.opacity(0.22)),
+        color: Some(color),
+        background_color: Some(color.opacity(0.22)),
         ..Default::default()
     };
     let matches = search::match_ranges(words, &text);
