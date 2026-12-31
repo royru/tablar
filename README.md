@@ -90,11 +90,12 @@ It only talks to the Tablar app on the same Mac.
 
 ## Using it
 
-* **Browser windows** are the cards at the top, with an icon for each tab, the rightmost first.
-  The window that you used last comes first; scroll sideways for more. Click an icon to jump to
-  that tab in its browser.
-* Pages that are open as a tab have a color behind their icon, the same one everywhere in the
-  app. All others have gray.
+* **Browser windows** are the cards at the top, with an icon for each tab. The tabs are sorted by
+  group, and within a group the rightmost comes first. The active tab has a white box (black in
+  light mode). The window that you used last comes first; scroll sideways for more. Click an icon
+  to jump to that tab in its browser.
+* Every group with open tabs has a color, the same one on the cards, in the list of tabs and
+  further down where the group is kept. The pages that are open have a mark on the left.
 * Click a card to see its tabs in a list below, sorted by group. **Close group** closes the
   tabs of a group in this window; the group keeps the pages. **Shelve all** shelves the tabs
   that are in no group. Click tabs to select them, or hover over one to jump to it, shelve it

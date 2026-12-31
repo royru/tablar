@@ -12,7 +12,9 @@ use tablar_core::{Group, Tablar};
 use super::browser_button::Label;
 use super::row::{DraggedPage, Place, Row, group_row_id};
 use super::selection::Selected;
-use super::style::{Tone, Toned, bar_button, button_bar, dated, heading, highlighted, plural};
+use super::style::{
+    Tone, Toned, bar_button, button_bar, dated, group_label, heading, highlighted_in, plural,
+};
 use super::tile::TILE_SIZE;
 use super::{Filter, HISTORY_PAGE, ROW_LIMIT, TablarView};
 use crate::theme::{MEDIUM, palette};
@@ -111,6 +113,7 @@ impl TablarView {
         let id = group.id.clone();
         let n = group.pages.len();
 
+        let color = self.group_colors.get(&id);
         let title: AnyElement =
             if self.editing_group.as_deref() == Some(id.as_str()) {
                 div()
@@ -122,22 +125,26 @@ impl TablarView {
                 let empty = group.label.is_empty();
                 div()
                     .id(SharedString::from(format!("title-{id}")))
+                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .cursor_text()
-                    .when(empty, |d| {
-                        d.italic()
-                            .text_color(theme.muted_foreground)
-                            .child("describe this group")
-                    })
-                    .when(!empty, |d| {
-                        d.text_base().font_weight(MEDIUM).child(highlighted(
-                            group.label.clone(),
-                            &self.words,
-                            cx,
-                        ))
-                    })
+                    .child(
+                        color
+                            .map_or(div().min_w_0().truncate(), group_label)
+                            .when(empty, |d| {
+                                d.italic()
+                                    .when(color.is_none(), |d| d.text_color(theme.muted_foreground))
+                                    .child("describe this group")
+                            })
+                            .when(!empty, |d| {
+                                d.text_base().font_weight(MEDIUM).child(highlighted_in(
+                                    color.map_or(theme.foreground, |_| white()),
+                                    group.label.clone(),
+                                    &self.words,
+                                ))
+                            }),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_title(gid.clone(), window, cx)
                     }))
