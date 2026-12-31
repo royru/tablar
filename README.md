@@ -13,10 +13,7 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-    <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the recent groups of pages">
-  </picture>
+  <img src="docs/screenshot.png" width="600" alt="The Tablar window: browser windows as cards on top, one of them open with a list of its tabs, then search, the shelf with single pages, and the last used groups of pages">
 </p>
 
 > [!WARNING]
